@@ -7,6 +7,7 @@ import shutil
 import subprocess
 
 import pytest
+import yaml
 
 FUTURE_PACKAGES = {
     "autogluon",
@@ -106,3 +107,19 @@ def test_dod_report_has_placeholders_for_future_sprints(repo_root):
     for sprint in range(2, 7):
         assert module.main(["--sprint", str(sprint)]) == 0
         assert module.main(["--sprint", str(sprint), "--strict"]) == 2
+
+
+def test_ci_installs_sprint_dependencies_before_pytest(repo_root):
+    workflow = yaml.safe_load((repo_root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["checks"]["steps"]
+    command_steps = [step.get("run", "") for step in steps]
+    commands = "\n".join(command_steps)
+    assert "requirements/preflight-s2.txt" in commands
+    assert "requirements/preflight-s3.txt" in commands
+    assert "requirements/preflight-s4.txt" in commands
+    assert "kedro registry list" in commands
+    assert commands.index("requirements/preflight-s2.txt") < commands.index("pytest")
+    assert commands.index("requirements/preflight-s3.txt") < commands.index("pytest")
+    assert commands.index("requirements/preflight-s4.txt") < commands.index("pytest")
+    assert "from fastapi.testclient import TestClient" in commands
+    assert workflow["env"]["WANDB_MODE"] == "disabled"

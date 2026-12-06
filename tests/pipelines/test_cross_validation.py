@@ -123,7 +123,12 @@ def test_real_baseline_protocol_ignores_test_labels_and_refits_only_development(
         decisions.append(
             (tested["selected_candidate"], tested["decision_threshold"], result["fold_f1"])
         )
-    assert decisions[0] == decisions[1]
+    first_candidate, first_threshold, first_f1 = decisions[0]
+    second_candidate, second_threshold, second_f1 = decisions[1]
+    assert first_candidate == second_candidate
+    # Dopuszczamy jedynie szum numeryczny ponownego treningu, nie zmianę decyzji.
+    assert first_threshold == pytest.approx(second_threshold, rel=0, abs=1e-12)
+    assert first_f1 == second_f1
 
 
 def test_fold_with_missing_class_fails_before_creating_outputs(project, tmp_path):
