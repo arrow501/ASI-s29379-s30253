@@ -1,15 +1,478 @@
-# api/ — usługa predykcji
+# API — usługa predykcji Bank Marketing
 
-> Scaffold for Sprint 4 — do not implement before this sprint.
+Moduł udostępnia model przygotowany w Sprincie 3 przez FastAPI.
+Klasa pozytywna oznacza `yes` — klient założy lokatę.
 
-Pliki, które powstaną w Sprincie 4 (dokładny podział doprecyzuje zespół):
+## Aktualny stan
 
-| Plik | Rola i kontrakt |
-|---|---|
-| aplikacja | `/healthz` (status, wersja modelu, tryb persistence) i `/predict` (etykieta, prawdopodobieństwo klasy pozytywnej, wersja modelu); model wczytywany raz; input normalization na wejściu |
-| schematy | schemat Pydantic żądania i odpowiedzi — kontrakt projektuje zespół |
-| ustawienia | konfiguracja z env (pydantic-settings z `env_file`) i prosty token dostępu do usługi `API_KEY` |
-| repository | persistence z trybami `sql` i `disabled`; zapis rekordu predykcji |
+Zaimplementowano:
 
-Kolejne sprinty: S5 — ten sam kod z Postgresem w compose; S6 — `API_KEY` z Secret Managera
-i jawny tryb `disabled` w Cloud Run bez zewnętrznej bazy. Testy API: `tests/api/`.
+- schematy Pydantic żądania, odpowiedzi predykcji i healthchecka;
+- walidację typów, zakresów, braków i kategorii Bank Marketing;
+- aplikację FastAPI z `GET /healthz` i `POST /predict`;
+- wspólną konfigurację przez pydantic-settings i `.env.example`;
+- uruchomienie serwera z portem odczytanym z konfiguracji;
+- interfejs repository, klasę rekordu predykcji i implementację `disabled`;
+- przekazanie poprawnej predykcji do repository przed odpowiedzią HTTP;
+- mapowanie `PersistenceError` na HTTP 503;
+- wczytanie lokalnego pakietu modelu podczas startu aplikacji;
+- odczyt konkretnej wersji z potwierdzenia artefaktu;
+- sprawdzenie zgodności SHA i fingerprintu danych między potwierdzeniem a pakietem.
+
+Kolejne kroki obejmują:
+
+- zapis SQL, autoryzację i logi JSON w S4-2;
+- kontener i końcowy smoke test.
+
+Obecnie oba endpointy są dostępne bez tokenu. Autoryzację `/predict` dodaje S4-2.
+Przygotowanie ustawienia `API_KEY` nie oznacza jeszcze sprawdzania tokenu.
+
+## Pliki
+
+| Plik | Rola |
+| --- | --- |
+| `__init__.py` | Pakiet API |
+| `app.py` | Tworzenie aplikacji, wczytanie modelu, `/healthz` i `/predict` |
+| `settings.py` | ApiSettings: wspólne ustawienia z env, `.env` i argumentów |
+| `repository.py` | PredictionRecord, interfejs persistence, disabled, fabryka repository i PersistenceError |
+| `__main__.py` | Uruchomienie `python -m asi_project.api` z portem z ApiSettings |
+| `schemas.py` | Schematy Pydantic i walidacja danych |
+| `.env.example` | Wzór konfiguracji kopiowany do lokalnego `.env` w katalogu repozytorium |
+
+Testy znajdują się w `tests/api/`.
+
+## Instalacja zależności
+
+Polecenia wykonuj w katalogu repozytorium, w aktywnym środowisku projektu:
+
+```powershell
+python -m pip install -r requirements/preflight-s4.txt -c constraints.txt
+python -m pip install --no-deps -e .
+python -m pip check
+```
+
+`preflight-s4.txt` zawiera zależności API i testów HTTP.
+Biblioteki potrzebne do wczytania konkretnego modelu muszą dodatkowo
+odpowiadać jego `metadata.json`.
+
+## Pakiet modelu i potwierdzenie wersji
+
+Przed uruchomieniem API przygotuj lokalny pakiet modelu ze Sprintu 3.
+Serwer nie pobiera modelu podczas obsługi żądań i nie wymaga wtedy połączenia z W&B.
+
+Wymagana struktura:
+
+```text
+katalog-modeli/
+├── production/
+│   ├── model/
+│   └── metadata.json
+└── production.wandb.json
+```
+
+Dla katalogu pakietu `production` aplikacja odczytuje potwierdzenie
+`production.wandb.json` z jego katalogu nadrzędnego.
+
+Potwierdzenie jest zapisywane przez istniejący mechanizm publikacji
+lub pobrania pakietu. Zawiera między innymi:
+
+- `artifact_ref` — pełny identyfikator konkretnej wersji;
+- `git_sha` — SHA kodu treningowego;
+- `data_fingerprint` — fingerprint danych.
+
+Przyjmowany identyfikator wersji ma postać:
+
+```text
+entity/project/artifact:vN
+```
+
+Alias `production` lub `latest` nie jest konkretną wersją.
+
+Przy starcie aplikacja sprawdza poprawność potwierdzenia oraz zgodność
+`git_sha` i `data_fingerprint` z metadanymi pakietu.
+Brak lub niezgodność wymaganych informacji przerywa start.
+
+Jest to kontrola zgodności provenance. Obecny format potwierdzenia nie zawiera
+sumy kontrolnej całego pakietu, więc zgodność tych pól nie dowodzi identyczności
+wszystkich plików. Należy zachować właściwe potwierdzenie razem z zaufanym,
+pobranym pakietem.
+
+## Konfiguracja
+
+Ustawienia opisuje `ApiSettings` w `settings.py`, z użyciem pydantic-settings.
+Są wczytywane raz przy uruchomieniu aplikacji i przechowywane w jej stanie.
+Import modułu `app.py` nie wymaga jeszcze skonfigurowanego pakietu modelu.
+
+Kolejność pierwszeństwa:
+
+1. Jawne argumenty konstruktora ustawień lub fabryki aplikacji.
+2. Zmienne środowiskowe procesu.
+3. Wartości z `.env` w bieżącym katalogu roboczym.
+4. Wartości domyślne.
+
+| Zmienna | Znaczenie i walidacja |
+| --- | --- |
+| `MODEL_PACKAGE_PATH` | Wymagana, niepusta ścieżka lokalnego pakietu modelu |
+| `PERSISTENCE_MODE` | `disabled` albo `sql`; domyślnie `disabled` |
+| `DATABASE_URL` | Adres bazy wymagany dla konfiguracji `sql`; opcjonalny dla `disabled` |
+| `API_KEY` | Opcjonalny sekret przygotowany do przyszłej autoryzacji |
+| `PORT` | Liczba całkowita od 1 do 65535; domyślnie 8000 |
+
+Puste `DATABASE_URL=` i `API_KEY=` oznaczają brak wartości.
+Wartości składające się wyłącznie z białych znaków są odrzucane.
+Adres bazy jest na tym etapie sprawdzany pod kątem obecności i niepustości;
+obsługa konkretnego połączenia należy do implementacji SQL.
+
+`DATABASE_URL` i `API_KEY` są przechowywane jako `SecretStr`, maskowane w repr
+oraz serializacji JSON. Kod autoryzacji i persistence będzie odczytywać ich
+wartości jawnie przez `get_secret_value()`. Nie wypisujemy rzeczywistych sekretów.
+
+Plik `.env` może zawierać także ustawienia innych części projektu; nierozpoznane
+wpisy są ignorowane przez ApiSettings. Poprawność nazw zmiennych trzeba zachować.
+Ścieżki względne dotyczą katalogu roboczego, nie lokalizacji pliku `.env`.
+Uruchamiaj usługę z katalogu repozytorium. Nie szukamy `.env` w katalogach nadrzędnych.
+
+Na obecnym etapie aplikacja obsługuje wyłącznie `disabled`. Nawet poprawna
+konfiguracja `sql` z `DATABASE_URL` przerywa start komunikatem o niezaimplementowanym
+trybie. Nie przełączamy się po cichu na `disabled` i nie otwieramy bazy.
+
+`model_version` nadal pochodzi z potwierdzenia artefaktu obok pakietu;
+nie konfigurujemy niezależnej, ręcznie wpisanej wersji.
+
+## Uruchomienie
+
+Szablon znajduje się w `src/asi_project/api/.env.example`, a rzeczywisty `.env`
+powinien znajdować się w katalogu repozytorium.
+
+PowerShell, w katalogu repozytorium. Utwórz lokalny plik tylko jeśli jeszcze nie istnieje:
+
+```powershell
+if (-not (Test-Path .env)) {
+    Copy-Item src/asi_project/api/.env.example .env
+}
+```
+
+W `.env` ustaw rzeczywisty katalog wcześniej pobranego pakietu i wybrany port.
+Obok pakietu musi pozostać pasujące potwierdzenie `.wandb.json`.
+Nie wpisuj prawdziwych sekretów do `.env.example`; lokalny `.env` jest ignorowany przez Git.
+
+Uruchom serwer:
+
+```powershell
+python -m asi_project.api
+```
+
+Ten sposób uruchomienia pobiera `PORT` z ApiSettings, w tym z `.env`.
+Serwer nasłuchuje na `0.0.0.0`; lokalnie korzystaj z `127.0.0.1`.
+
+W drugim terminalu, dla portu 8000:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/healthz
+```
+
+Jeśli zmieniłeś `PORT`, użyj tego samego portu w adresie żądania.
+Wcześniej ustawione zmienne środowiskowe mają pierwszeństwo przed zmianą `.env`;
+np. `Remove-Item Env:PORT -ErrorAction SilentlyContinue` usuwa lokalne nadpisanie portu.
+
+Alternatywnie można użyć `python -m uvicorn asi_project.api.app:app`, ale port
+podany przez CLI Uvicorn nie jest automatycznie pobierany z naszego `.env`.
+Dla jednego wspólnego źródła konfiguracji preferowane jest `python -m asi_project.api`.
+
+Model jest wczytywany raz na start aplikacji w procesie. Kilka workerów oznacza
+osobny model w każdym procesie. Zmiany `.env` wymagają ponownego uruchomienia;
+ustawienia nie są odczytywane ponownie przy każdym żądaniu.
+
+## GET /healthz
+
+Endpoint jest dostępny bez tokenu.
+
+Po poprawnym starcie zwraca HTTP 200:
+
+```json
+{
+  "status": "ok",
+  "model_version": "<artifact_ref konkretnej wersji>",
+  "persistence": "disabled"
+}
+```
+
+`model_version` pochodzi z potwierdzenia odczytanego przy starcie,
+a nie z ręcznie wpisanej etykiety.
+
+Healthcheck:
+
+- potwierdza uruchomienie aplikacji z wczytanym modelem;
+- nie wykonuje predykcji ani treningu;
+- nie odczytuje ponownie modelu przy każdym żądaniu;
+- nie sprawdza zapisu do bazy.
+
+Zmiana plików pakietu lub potwierdzenia nie przeładowuje działającego modelu.
+Uruchomienie innej wersji wymaga ponownego startu aplikacji.
+
+## POST /predict
+
+Endpoint przewiduje jeden rekord przez wspólną funkcję predykcji S3.
+
+### Wejście
+
+Endpoint przyjmuje jeden rekord jako obiekt JSON, bez listy rekordów
+i bez opakowania `data`.
+
+Przykładowe żądanie:
+
+```json
+{
+  "age": 35,
+  "balance": 1200,
+  "day": 12,
+  "campaign": 1,
+  "pdays": -1,
+  "previous": 0,
+  "job": "technician",
+  "marital": "married",
+  "education": "secondary",
+  "default": "no",
+  "housing": "yes",
+  "loan": "no",
+  "contact": "cellular",
+  "month": "may",
+  "poutcome": "unknown"
+}
+```
+
+Przykład przedstawia format danych, nie konkretny rekord ze zbioru.
+
+Wszystkie pola są wymagane. W każdym dopuszczalne jest `null`;
+pozostałe ograniczenia dotyczą wartości innych niż `null`.
+
+| Pole | Typ | Dopuszczalne wartości |
+| --- | --- | --- |
+| `age` | liczba całkowita | Większa od 0 |
+| `balance` | liczba | Skończona; dopuszczalne wartości ujemne |
+| `day` | liczba całkowita | Od 1 do 31 |
+| `campaign` | liczba całkowita | Co najmniej 1 |
+| `pdays` | liczba całkowita | od `-1` do `9223372036854775807` (zakres normalizacji `Int64`) |
+| `previous` | liczba całkowita | Wartość nieujemna |
+| `job` | tekst | `admin.`, `blue-collar`, `entrepreneur`, `housemaid`, `management`, `retired`, `self-employed`, `services`, `student`, `technician`, `unemployed`, `unknown` |
+| `marital` | tekst | `divorced`, `married`, `single` |
+| `education` | tekst | `primary`, `secondary`, `tertiary`, `unknown` |
+| `default` | tekst | `yes`, `no` |
+| `housing` | tekst | `yes`, `no` |
+| `loan` | tekst | `yes`, `no` |
+| `contact` | tekst | `cellular`, `telephone`, `unknown` |
+| `month` | tekst | `jan`, `feb`, `mar`, `apr`, `may`, `jun`, `jul`, `aug`, `sep`, `oct`, `nov`, `dec` |
+| `poutcome` | tekst | `failure`, `other`, `success`, `unknown` |
+
+Kategorie odpowiadają definicji `bank-full.csv`, a nie wyłącznie wartościom
+obecnym podczas konkretnego treningu.
+
+### Walidacja i normalizacja
+
+Schemat `PredictionRequest`:
+
+- wymaga obecności wszystkich pól;
+- dopuszcza jawne `null`;
+- odrzuca tekst zamiast liczby i wartości logiczne zamiast liczb;
+- odrzuca ułamki w polach całkowitych;
+- odrzuca dodatkowe pola, w tym target `y` i wykluczone `duration`;
+- sprawdza kategorie na kopii danych po wspólnym `normalize_input`;
+- zachowuje zwalidowane wejście przed normalizacją.
+
+Wspólna normalizacja:
+
+- przycina spacje w tekstach;
+- zamienia pusty tekst i same spacje na brak;
+- zamienia `pdays=-1` na brak;
+- nie zmienia wielkości liter i nie poprawia literówek.
+
+Przykładowo `" technician "` jest dopuszczalne,
+ale `"Technician"` i `"tehcnician"` są odrzucane.
+`"unknown"` jest dopuszczalne wyłącznie w odpowiednich polach.
+
+Kontrakt dopuszcza rekord z samymi brakami. Możliwość obliczenia takiej
+predykcji nie oznacza, że jej jakość będzie wystarczająca.
+
+Błędne wejście powoduje 422 bez wywołania modelu. Bezpośrednie użycie
+schematu poza HTTP zgłasza `ValidationError` Pydantic.
+
+### Predykcja i odpowiedź
+
+Endpoint korzysta z `predict_model_package`.
+Nie implementujemy ponownie normalizacji, imputacji, skalowania ani kodowania.
+
+Nie stosujemy filtrowania treningowego i nie wykonujemy `fit`.
+Próg klasyfikacji pochodzi z `decision_threshold` w metadanych modelu.
+
+Przykładowa odpowiedź HTTP 200:
+
+```json
+{
+  "prediction": "yes",
+  "probability_positive": 0.18,
+  "model_version": "<artifact_ref konkretnej wersji>"
+}
+```
+
+Wartości w przykładzie są ilustracyjne, nie stanowią wyniku
+dla przedstawionego wcześniej żądania.
+
+- `prediction` — `yes` albo `no`.
+- `probability_positive` — skończona liczba z `[0, 1]`, dotycząca klasy `yes`.
+- `model_version` — konkretna wersja wczytanego pakietu.
+
+Nie zaokrąglamy prawdopodobieństwa przed zastosowaniem progu.
+
+### Przykład wywołania i błędy
+
+Zapisz pokazany wyżej obiekt JSON w lokalnym pliku `request.json`, a następnie
+wykonaj dla portu 8000:
+
+```powershell
+Invoke-RestMethod -Uri http://127.0.0.1:8000/predict -Method Post `
+    -ContentType "application/json" -InFile request.json
+```
+
+Poprawna predykcja zwraca 200, błędne wejście 422 bez wywołania modelu.
+Błąd backendu lub niepoprawny wynik modelu zwraca 500 ze stałym JSON-em:
+
+```json
+{"detail": "Prediction failed."}
+```
+
+Nie zwracamy szczegółów technicznych backendu. Poprawny wynik jest przekazywany
+do repository; domyślne `disabled` nie wykonuje zapisu. Kontrola tokenu pozostaje
+kolejnym krokiem.
+
+## Repository i tryb disabled
+
+Endpoint przekazuje poprawną predykcję do repository przez:
+
+```python
+repository.save_prediction(record)
+```
+
+`PredictionRecord` jest osobną klasą danych. Zawiera:
+
+- `input_payload` — zwalidowane wejście przed normalizacją;
+- `prediction` — etykietę z poprawnej odpowiedzi modelu;
+- `probability_positive` — prawdopodobieństwo klasy pozytywnej;
+- `model_version` — konkretną wersję wczytanego modelu.
+
+Nie zapisujemy zamiast wejścia cech po imputacji, skalowaniu czy kodowaniu.
+Jawne `null`, `pdays=-1` i spacje w zwalidowanym tekście pozostają w payloadzie.
+Rekord powstaje po sprawdzeniu poprawności wyniku modelu.
+
+`PredictionRepository` definiuje metodę `save_prediction` bez wartości zwrotnej.
+`DisabledPredictionRepository` implementuje ją bez zapisu, połączenia z bazą,
+plików i przechowywania rekordów w pamięci. Identyfikator i czas UTC będą
+nadawane dopiero przez przyszłą implementację zapisującą dane.
+
+Fabryka `create_repository` wybiera implementację podczas startu aplikacji.
+Obiekt jest przechowywany w `application.state.repository` i współdzielony
+przez żądania tej aplikacji. Inna aplikacja ma osobne domyślne repository.
+
+W testach można wstrzyknąć własną implementację:
+
+```python
+application = create_app(settings=settings, repository=test_repository)
+```
+
+Podstawienie repository nie włącza niezaimplementowanego `sql`.
+Ten tryb nadal przerywa start, również przy kompletnym `DATABASE_URL`.
+
+### Kolejność i błędy zapisu
+
+```text
+walidacja wejścia
+→ predykcja
+→ walidacja wyniku
+→ utworzenie PredictionRecord
+→ save_prediction
+→ HTTP 200
+```
+
+Błędne wejście (422), błąd predykcji i niepoprawny wynik modelu (500)
+nie wywołują zapisu. `/healthz` również nie zapisuje rekordu.
+
+Zgłoszony przez repository `PersistenceError` powoduje HTTP 503:
+
+```json
+{"detail": "Prediction persistence failed."}
+```
+
+API nie zwraca wtedy sukcesu, nie ponawia automatycznie operacji i nie przełącza
+się na `disabled`. Niezgłoszone jako `PersistenceError` błędy programistyczne
+pozostają błędami serwera 500, zamiast udawać poprawny zapis.
+
+## Dalsze kroki — SQL, autoryzacja i logi
+
+W S4-2 implementacja SQL rozszerzy istniejący interfejs. Powinna zarządzać
+transakcją, zatwierdzić zapis przed powrotem z metody i wykonać rollback przy
+błędzie. Błędy persistence powinna opakować w `PersistenceError`, zachowując
+przyczynę. Endpoint nie zawiera SQL ani nie zarządza transakcją.
+
+Dla SQL HTTP 200 będzie oznaczać predykcję i zatwierdzony zapis. Obecne testy
+503 wykorzystują repository testowe, a nie rzeczywistą bazę.
+
+ApiSettings ma już pola `DATABASE_URL` i `API_KEY`. Ich obecność nie oznacza
+jeszcze obsługi połączenia z bazą ani sprawdzania nagłówka autoryzacji.
+
+Autoryzacja dodawana w S4-2 będzie korzystać z nagłówka:
+
+```text
+X-API-Key: <wartość API_KEY>
+```
+
+Brak lub zły token spowoduje 401 bez predykcji i zapisu. `/healthz` pozostanie
+otwarte. `disabled` wyłączy zapis, nie autoryzację kompletnej aplikacji.
+
+Logi JSON będą zawierać informacje techniczne bez pełnego payloadu,
+tokenów i innych sekretów.
+
+## Testy
+
+W katalogu repozytorium:
+
+```powershell
+pytest -q tests/api
+```
+
+Testy schematów obejmują wymagane pola, typy, zakresy, kategorie,
+braki, wspólną normalizację i format odpowiedzi.
+
+Testy healthchecka obejmują:
+
+- dostęp bez tokenu;
+- poprawny status, wersję i tryb persistence;
+- wczytanie modelu raz przy starcie;
+- brak predykcji i treningu podczas healthchecka;
+- odrzucenie brakującego lub błędnego potwierdzenia;
+- odrzucenie aliasu zamiast konkretnej wersji;
+- niezgodne SHA i fingerprint danych;
+- błędy konfiguracji i wczytania modelu;
+- niezależny stan osobnych aplikacji;
+- wczytanie rzeczywiście zapisanego małego modelu sklearn.
+
+Testy predykcji obejmują odpowiedź HTTP, wersję, zapisany próg, wspólną
+normalizację, wybór cech, 422 bez predykcji, awarie backendu i zgodność wyniku
+HTTP z rzeczywiście zapisanym pakietem sklearn.
+
+Testy konfiguracji obejmują źródła i priorytety ustawień, odczyt `.env`, ścieżki,
+port, warunkowe wymaganie `DATABASE_URL`, maskowanie sekretów, brak ponownego
+odczytu konfiguracji oraz przekazanie portu do Uvicorn. Fixture w
+`tests/api/conftest.py` izoluje testy od lokalnego `.env` i zmiennych użytkownika.
+
+Testy repository obejmują brak plików i połączeń SQLite w disabled, wstrzyknięcie
+repository, przekazanie rekordu i jego oryginalnego payloadu, kolejność operacji,
+brak zapisu po błędach oraz obsługę PersistenceError bez ponowienia i fallbacku.
+
+Testy nie wymagają W&B online ani produkcyjnego artefaktu.
+Testy jednostkowe nie zastępują późniejszego smoke testu rzeczywistego
+modelu w kontenerze z SQLite.
+
+## Kolejne sprinty
+
+S5 rozszerza persistence o PostgreSQL i uruchomienie przez Docker Compose.
+S6 obejmuje między innymi dostarczenie `API_KEY` z Secret Managera
+oraz jawny tryb `disabled` w Cloud Run bez zewnętrznej bazy.

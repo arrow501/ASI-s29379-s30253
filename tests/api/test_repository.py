@@ -1,0 +1,321 @@
+"""Kontrakt repository, brak I/O w disabled i przekazanie predykcji do zapisu."""
+
+import json
+import sqlite3
+from unittest.mock import Mock
+
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+import asi_project.api.app as api_module
+from asi_project.api.app import create_app
+from asi_project.api.repository import (
+    DisabledPredictionRepository,
+    PersistenceError,
+    PredictionRecord,
+    PredictionRepository,
+    create_repository,
+)
+from asi_project.api.settings import ApiSettings
+
+ARTIFACT_REF = "test-team/test-project/bank-marketing-model:v7"
+
+
+class RecordingRepository(PredictionRepository):
+    """Testowe repository ujawniające wywołania, bez bazy i plików."""
+
+    def __init__(self):
+        self.records = []
+        self.calls = 0
+        self.failure = None
+
+    def save_prediction(self, record: PredictionRecord) -> None:
+        self.calls += 1
+        if self.failure is not None:
+            raise self.failure
+        self.records.append(record)
+
+
+@pytest.fixture
+def request_data():
+    """Zwraca jeden kompletny rekord Bank Marketing."""
+    return {
+        "age": 35,
+        "balance": 1200,
+        "day": 12,
+        "campaign": 1,
+        "pdays": -1,
+        "previous": 0,
+        "job": "technician",
+        "marital": "married",
+        "education": "secondary",
+        "default": "no",
+        "housing": "yes",
+        "loan": "no",
+        "contact": "cellular",
+        "month": "may",
+        "poutcome": "unknown",
+    }
+
+
+@pytest.fixture
+def api_bundle(tmp_path, monkeypatch):
+    """Podstawia model i predykcję, aby badać wyłącznie granicę HTTP/persistence."""
+    package_dir = tmp_path / "model-package"
+    package_dir.mkdir()
+    metadata = {"git_sha": "a" * 40, "data_fingerprint": "b" * 64}
+    receipt_path = tmp_path / "model-package.wandb.json"
+    receipt_path.write_text(
+        json.dumps({"artifact_ref": ARTIFACT_REF, **metadata}), encoding="utf-8"
+    )
+    loader = Mock(return_value=(object(), metadata))
+    predictor = Mock(
+        return_value=pd.DataFrame({"prediction": ["yes"], "probability_positive": [0.18]})
+    )
+    monkeypatch.setattr(api_module, "load_model_package", loader)
+    monkeypatch.setattr(api_module, "predict_model_package", predictor)
+    return package_dir, loader, predictor
+
+
+def test_disabled_repository_does_not_create_files_or_open_sqlite(
+    tmp_path, monkeypatch, request_data
+):
+    connection = Mock(side_effect=AssertionError("disabled must not connect to SQLite"))
+    monkeypatch.setattr(sqlite3, "connect", connection)
+    monkeypatch.setattr(sqlite3.dbapi2, "connect", connection)
+    settings = ApiSettings(
+        MODEL_PACKAGE_PATH=tmp_path / "package",
+        DATABASE_URL=f"sqlite:///{(tmp_path / 'predictions.sqlite').as_posix()}",
+    )
+    repository = create_repository(settings)
+    record = PredictionRecord(request_data, "yes", 0.18, ARTIFACT_REF)
+    assert isinstance(repository, DisabledPredictionRepository)
+    assert repository.save_prediction(record) is None
+    assert list(tmp_path.iterdir()) == []
+    connection.assert_not_called()
+
+
+def test_repository_override_is_preserved_in_disabled():
+    settings = ApiSettings(MODEL_PACKAGE_PATH="package")
+    repository = RecordingRepository()
+    assert create_repository(settings, override=repository) is repository
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_sql_is_rejected_even_with_repository_override(override):
+    settings = ApiSettings(
+        MODEL_PACKAGE_PATH="package",
+        PERSISTENCE_MODE="sql",
+        DATABASE_URL="sqlite:///predictions.sqlite",
+    )
+    repository = RecordingRepository() if override else None
+    with pytest.raises(ValueError, match="Only disabled"):
+        create_repository(settings, override=repository)
+
+
+def test_default_repository_is_created_once_and_cleared_on_shutdown(api_bundle, request_data):
+    package_dir, loader, _ = api_bundle
+    application = create_app(package_dir, persistence_mode="disabled")
+    with TestClient(application) as client:
+        repository = application.state.repository
+        assert isinstance(repository, DisabledPredictionRepository)
+        for _ in range(2):
+            assert client.post("/predict", json=request_data).status_code == 200
+            assert application.state.repository is repository
+    loader.assert_called_once()
+    assert application.state.repository is None
+
+
+def test_separate_applications_have_separate_default_repositories(api_bundle):
+    package_dir, _, _ = api_bundle
+    first = create_app(package_dir, persistence_mode="disabled")
+    second = create_app(package_dir, persistence_mode="disabled")
+    with TestClient(first), TestClient(second):
+        assert first.state.repository is not second.state.repository
+
+
+def test_predict_passes_complete_record_with_input_before_normalization(api_bundle, request_data):
+    package_dir, _, _ = api_bundle
+    request_data.update({"job": " technician ", "education": "   ", "pdays": -1})
+    repository = RecordingRepository()
+    with TestClient(
+        create_app(package_dir, persistence_mode="disabled", repository=repository)
+    ) as client:
+        response = client.post("/predict", json=request_data)
+    assert response.status_code == 200
+    assert repository.calls == 1 and len(repository.records) == 1
+    record = repository.records[0]
+    assert isinstance(record, PredictionRecord)
+    assert record.input_payload == request_data
+    assert record.input_payload["job"] == " technician "
+    assert record.input_payload["education"] == "   "
+    assert record.input_payload["pdays"] == -1
+    assert record.prediction == response.json()["prediction"]
+    assert record.probability_positive == response.json()["probability_positive"]
+    assert record.model_version == response.json()["model_version"] == ARTIFACT_REF
+    json.dumps(record.input_payload, allow_nan=False)
+
+
+def test_explicit_nulls_remain_null_in_record(api_bundle, request_data):
+    package_dir, _, _ = api_bundle
+    request_data["pdays"] = None
+    repository = RecordingRepository()
+    with TestClient(
+        create_app(package_dir, persistence_mode="disabled", repository=repository)
+    ) as client:
+        assert client.post("/predict", json=request_data).status_code == 200
+    assert repository.records[0].input_payload["pdays"] is None
+
+
+def test_each_successful_request_has_its_own_record(api_bundle, request_data):
+    package_dir, _, _ = api_bundle
+    repository = RecordingRepository()
+    with TestClient(
+        create_app(package_dir, persistence_mode="disabled", repository=repository)
+    ) as client:
+        assert client.post("/predict", json=request_data).status_code == 200
+        request_data["age"] = 60
+        assert client.post("/predict", json=request_data).status_code == 200
+    assert repository.calls == 2
+    assert repository.records[0].input_payload["age"] == 35
+    assert repository.records[1].input_payload["age"] == 60
+    assert repository.records[0] is not repository.records[1]
+
+
+def test_save_runs_after_prediction_before_success_response(api_bundle, request_data):
+    package_dir, _, predictor = api_bundle
+    events = []
+    result = predictor.return_value
+
+    def predict(*args):
+        events.append("predict")
+        return result
+
+    predictor.side_effect = predict
+    repository = Mock(spec=PredictionRepository)
+    repository.save_prediction.side_effect = lambda record: events.append("save")
+    with TestClient(
+        create_app(package_dir, persistence_mode="disabled", repository=repository)
+    ) as client:
+        response = client.post("/predict", json=request_data)
+    assert response.status_code == 200
+    assert events == ["predict", "save"]
+
+
+def test_healthcheck_does_not_write_or_predict(api_bundle):
+    package_dir, _, predictor = api_bundle
+    repository = RecordingRepository()
+    with TestClient(
+        create_app(package_dir, persistence_mode="disabled", repository=repository)
+    ) as client:
+        assert client.get("/healthz").status_code == 200
+    assert repository.calls == 0
+    predictor.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"age": "35"}, {"month": "banan"}, {"y": "yes"}, {"duration": 100}],
+)
+def test_invalid_input_does_not_predict_or_save(api_bundle, request_data, change):
+    package_dir, _, predictor = api_bundle
+    request_data.update(change)
+    repository = RecordingRepository()
+    with TestClient(
+        create_app(package_dir, persistence_mode="disabled", repository=repository)
+    ) as client:
+        response = client.post("/predict", json=request_data)
+    assert response.status_code == 422
+    assert repository.calls == 0
+    predictor.assert_not_called()
+
+
+def test_prediction_failure_does_not_save(api_bundle, request_data):
+    package_dir, _, predictor = api_bundle
+    predictor.side_effect = RuntimeError("Private model failure.")
+    repository = RecordingRepository()
+    with TestClient(
+        create_app(package_dir, persistence_mode="disabled", repository=repository)
+    ) as client:
+        response = client.post("/predict", json=request_data)
+    assert response.status_code == 500
+    assert repository.calls == 0
+
+
+@pytest.mark.parametrize("failure", ["empty", "invalid_probability", "invalid_label"])
+def test_invalid_prediction_result_does_not_save(api_bundle, request_data, failure):
+    package_dir, _, predictor = api_bundle
+    frame = predictor.return_value.copy()
+    if failure == "empty":
+        frame = frame.iloc[:0]
+    elif failure == "invalid_probability":
+        frame.loc[0, "probability_positive"] = float("nan")
+    else:
+        frame.loc[0, "prediction"] = "invalid"
+    predictor.return_value = frame
+    repository = RecordingRepository()
+    with TestClient(
+        create_app(package_dir, persistence_mode="disabled", repository=repository)
+    ) as client:
+        response = client.post("/predict", json=request_data)
+    assert response.status_code == 500
+    assert repository.calls == 0
+
+
+def test_persistence_error_returns_503_without_retry_or_fallback(api_bundle, request_data):
+    package_dir, _, predictor = api_bundle
+    repository = RecordingRepository()
+    repository.failure = PersistenceError("Private database failure.")
+    application = create_app(package_dir, persistence_mode="disabled", repository=repository)
+    with TestClient(application) as client:
+        response = client.post("/predict", json=request_data)
+        assert application.state.repository is repository
+        assert client.get("/healthz").status_code == 200
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Prediction persistence failed."}
+    assert "Private database" not in response.text
+    assert repository.calls == 1
+    assert repository.records == []
+    predictor.assert_called_once()
+
+
+def test_repository_can_be_used_after_a_reported_save_failure(api_bundle, request_data):
+    package_dir, _, _ = api_bundle
+    repository = RecordingRepository()
+    repository.failure = PersistenceError("Temporary failure.")
+    with TestClient(
+        create_app(package_dir, persistence_mode="disabled", repository=repository)
+    ) as client:
+        assert client.post("/predict", json=request_data).status_code == 503
+        repository.failure = None
+        assert client.post("/predict", json=request_data).status_code == 200
+    assert repository.calls == 2
+    assert len(repository.records) == 1
+
+
+def test_unexpected_repository_bug_is_not_reported_as_success(api_bundle, request_data):
+    package_dir, _, _ = api_bundle
+    repository = RecordingRepository()
+    repository.failure = RuntimeError("Private programming error.")
+    application = create_app(package_dir, persistence_mode="disabled", repository=repository)
+    with TestClient(application, raise_server_exceptions=False) as client:
+        response = client.post("/predict", json=request_data)
+    assert response.status_code == 500
+    assert "Private programming" not in response.text
+    assert repository.calls == 1
+
+
+def test_sql_injection_does_not_bypass_unsupported_mode_guard(api_bundle):
+    package_dir, loader, _ = api_bundle
+    settings = ApiSettings(
+        MODEL_PACKAGE_PATH=package_dir,
+        PERSISTENCE_MODE="sql",
+        DATABASE_URL="sqlite:///predictions.sqlite",
+    )
+    repository = RecordingRepository()
+    with pytest.raises(ValueError, match="Only disabled"):
+        with TestClient(create_app(settings=settings, repository=repository)):
+            pytest.fail("SQL must not be enabled just by providing a repository override.")
+    loader.assert_not_called()
+    assert repository.calls == 0
