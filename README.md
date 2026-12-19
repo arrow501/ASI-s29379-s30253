@@ -301,6 +301,6 @@ kontraktów. Bazowe moduły S1 zachowują niezależność od Kedro, W&B i AutoGl
 | `docs/sprints/`, `github_issues/` | S1–S6 | wymagania sprintów |
 
 Ogólną architekturę warstw opisuje [`docs/architecture.md`](docs/architecture.md).
-Przypięte instalacje kolejnych sprintów: `requirements/preflight-s2.txt` (Kedro, pod koniec S1)
+Przypięte instalacje kolejnych sprintów: `requirements/preflight-s2.txt` (Kedro, pod koniec S1),
 `requirements/preflight-s3.txt` (W&B i AutoGluon, pod koniec S2) oraz
 `requirements/preflight-s4.txt` (FastAPI, Uvicorn, SQLAlchemy i testy HTTP).

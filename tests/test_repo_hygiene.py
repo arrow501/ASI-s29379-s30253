@@ -111,10 +111,13 @@ def test_dod_report_has_placeholders_for_future_sprints(repo_root):
 
 def test_ci_installs_sprint_dependencies_before_pytest(repo_root):
     workflow = yaml.safe_load((repo_root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    steps = workflow["jobs"]["checks"]["steps"]
+    job = workflow["jobs"]["checks"]
+    assert "if" not in job
+    assert not job.get("continue-on-error", False)
     commands = [
         line.strip()
-        for step in steps
+        for step in job["steps"]
+        if "if" not in step and not step.get("continue-on-error", False)
         for line in step.get("run", "").splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
