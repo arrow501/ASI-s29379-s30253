@@ -146,24 +146,21 @@ def test_sql_requires_database_url(value):
         ApiSettings(MODEL_PACKAGE_PATH="package", PERSISTENCE_MODE="sql", DATABASE_URL=value)
 
 
-def test_sql_configuration_can_be_valid_before_sql_implementation_exists():
+def test_sql_configuration_preserves_database_url():
     settings = ApiSettings(
         MODEL_PACKAGE_PATH="package", PERSISTENCE_MODE="sql", DATABASE_URL="sqlite:///db.sqlite"
     )
     assert settings.database_url.get_secret_value() == "sqlite:///db.sqlite"
 
 
-def test_valid_sql_configuration_is_still_rejected_by_current_application(startup_package):
+def test_valid_sql_configuration_starts_application(startup_package):
     package_dir, loader = startup_package
     settings = ApiSettings(
-        MODEL_PACKAGE_PATH=package_dir,
-        PERSISTENCE_MODE="sql",
-        DATABASE_URL="sqlite:///db.sqlite",
+        MODEL_PACKAGE_PATH=package_dir, PERSISTENCE_MODE="sql", DATABASE_URL="sqlite:///db.sqlite"
     )
-    with pytest.raises(ValueError, match="Only disabled"):
-        with TestClient(create_app(settings=settings)):
-            pytest.fail("SQL must not silently fall back to disabled.")
-    loader.assert_not_called()
+    with TestClient(create_app(settings=settings)) as client:
+        assert client.get("/healthz").json()["persistence"] == "sql"
+    loader.assert_called_once()
 
 
 @pytest.mark.parametrize("field", ["API_KEY", "DATABASE_URL"])

@@ -1,6 +1,8 @@
 """Predykcja HTTP: kontrakt, wspólne przetwarzanie, próg i brak ponownego treningu."""
 
 import json
+import sqlite3
+from contextlib import closing
 from copy import deepcopy
 from importlib.metadata import version
 from unittest.mock import Mock
@@ -13,6 +15,7 @@ from sklearn.pipeline import Pipeline
 
 import asi_project.api.app as api_module
 from asi_project.api.app import create_app
+from asi_project.api.settings import ApiSettings
 from asi_project.data import normalize_input
 from asi_project.metrics import compute_metrics
 from asi_project.model import build_baseline_pipeline
@@ -336,8 +339,9 @@ def test_broken_shared_result_is_not_silently_truncated(
     assert response.status_code == 500
 
 
+@pytest.mark.parametrize("mode", ["disabled", "sql"])
 def test_real_package_prediction_matches_common_loader_without_refit(
-    tmp_path, project_config, request_data, metadata, monkeypatch
+    tmp_path, project_config, request_data, metadata, monkeypatch, mode
 ):
     # Trening odbywa się tylko przy przygotowaniu testowego pakietu.
     raw = pd.DataFrame(
@@ -359,7 +363,13 @@ def test_real_package_prediction_matches_common_loader_without_refit(
     expected = predict_model_package(model, metadata, pd.DataFrame([payload])).iloc[0]
     fit = Mock(side_effect=AssertionError("Requests must not train."))
     monkeypatch.setattr(Pipeline, "fit", fit)
-    with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
+    database = tmp_path / "real-predictions.sqlite"
+    settings = ApiSettings(
+        MODEL_PACKAGE_PATH=package_dir,
+        PERSISTENCE_MODE=mode,
+        DATABASE_URL=f"sqlite:///{database.as_posix()}",
+    )
+    with TestClient(create_app(settings=settings)) as client:
         first = client.post("/predict", json=payload)
         second = client.post("/predict", json=payload)
     assert first.status_code == 200 and second.status_code == 200
@@ -370,3 +380,19 @@ def test_real_package_prediction_matches_common_loader_without_refit(
     )
     assert first.json()["model_version"] == ARTIFACT_REF
     fit.assert_not_called()
+
+    if mode == "sql":
+        with closing(sqlite3.connect(database)) as connection:
+            records = connection.execute(
+                "SELECT input_payload, prediction, probability_positive, model_version FROM predictions"
+            ).fetchall()
+        assert len(records) == 2
+        for record in records:
+            assert json.loads(record[0]) == payload
+            assert record[1:] == (
+                first.json()["prediction"],
+                first.json()["probability_positive"],
+                ARTIFACT_REF,
+            )
+    else:
+        assert not database.exists()

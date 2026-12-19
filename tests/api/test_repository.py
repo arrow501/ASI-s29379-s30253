@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from contextlib import closing
 from unittest.mock import Mock
 
 import pandas as pd
@@ -18,6 +19,7 @@ from asi_project.api.repository import (
     create_repository,
 )
 from asi_project.api.settings import ApiSettings
+from asi_project.api.sql_repository import SqlPredictionRepository
 
 ARTIFACT_REF = "test-team/test-project/bank-marketing-model:v7"
 
@@ -102,16 +104,14 @@ def test_repository_override_is_preserved_in_disabled():
     assert create_repository(settings, override=repository) is repository
 
 
-@pytest.mark.parametrize("override", [False, True])
-def test_sql_is_rejected_even_with_repository_override(override):
-    settings = ApiSettings(
-        MODEL_PACKAGE_PATH="package",
-        PERSISTENCE_MODE="sql",
-        DATABASE_URL="sqlite:///predictions.sqlite",
-    )
-    repository = RecordingRepository() if override else None
-    with pytest.raises(ValueError, match="Only disabled"):
-        create_repository(settings, override=repository)
+def test_sql_factory_creates_repository(tmp_path):
+    settings = sql_settings(tmp_path / "package", tmp_path / "predictions.sqlite")
+    repository = create_repository(settings)
+    try:
+        assert isinstance(repository, SqlPredictionRepository)
+        assert (tmp_path / "predictions.sqlite").is_file()
+    finally:
+        repository.close()
 
 
 def test_default_repository_is_created_once_and_cleared_on_shutdown(api_bundle, request_data):
@@ -306,16 +306,102 @@ def test_unexpected_repository_bug_is_not_reported_as_success(api_bundle, reques
     assert repository.calls == 1
 
 
-def test_sql_injection_does_not_bypass_unsupported_mode_guard(api_bundle):
-    package_dir, loader, _ = api_bundle
-    settings = ApiSettings(
-        MODEL_PACKAGE_PATH=package_dir,
+def sql_settings(package, database):
+    return ApiSettings(
+        MODEL_PACKAGE_PATH=package,
         PERSISTENCE_MODE="sql",
-        DATABASE_URL="sqlite:///predictions.sqlite",
+        DATABASE_URL=f"sqlite:///{database.as_posix()}",
     )
-    repository = RecordingRepository()
-    with pytest.raises(ValueError, match="Only disabled"):
-        with TestClient(create_app(settings=settings, repository=repository)):
-            pytest.fail("SQL must not be enabled just by providing a repository override.")
-    loader.assert_not_called()
-    assert repository.calls == 0
+
+
+def rows(database):
+    with closing(sqlite3.connect(database)) as connection:
+        return connection.execute(
+            "SELECT id, created_at, input_payload, prediction, probability_positive, model_version FROM predictions"
+        ).fetchall()
+
+
+def test_sql_override_is_caller_owned(api_bundle, tmp_path, request_data):
+    package, _, _ = api_bundle
+    database = tmp_path / "predictions.sqlite"
+    repository = Mock(spec=PredictionRepository)
+    with TestClient(
+        create_app(settings=sql_settings(package, database), repository=repository)
+    ) as client:
+        assert client.post("/predict", json=request_data).status_code == 200
+    repository.save_prediction.assert_called_once()
+    repository.close.assert_not_called()
+    assert not database.exists()
+
+
+def test_sql_http_write_and_recovery(api_bundle, tmp_path, request_data):
+    package, _, predictor = api_bundle
+    database = tmp_path / "predictions.sqlite"
+    application = create_app(settings=sql_settings(package, database))
+    request_data.update(job=" technician ", pdays=-1, balance=-20, education=None)
+    with TestClient(application) as client:
+        assert client.get("/healthz").json()["persistence"] == "sql"
+        assert rows(database) == []
+        assert client.post("/predict", json=dict(request_data, age="35")).status_code == 422
+        assert rows(database) == []
+        predictor.side_effect = RuntimeError("Private model failure")
+        assert client.post("/predict", json=request_data).status_code == 500
+        assert rows(database) == []
+        predictor.side_effect = None
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute(
+                "CREATE TRIGGER reject_prediction BEFORE INSERT ON predictions BEGIN SELECT RAISE(ABORT, 'private failure'); END"
+            )
+        response = client.post("/predict", json=request_data)
+        assert response.status_code == 503
+        assert response.json() == {"detail": "Prediction persistence failed."}
+        assert rows(database) == []
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("DROP TRIGGER reject_prediction")
+        response = client.post("/predict", json=request_data)
+        assert response.status_code == 200
+        assert response.json() == {
+            "prediction": "yes",
+            "probability_positive": 0.18,
+            "model_version": ARTIFACT_REF,
+        }
+        [row] = rows(database)
+        assert row[0] and row[1]
+        assert json.loads(row[2]) == request_data
+        assert row[3:] == ("yes", 0.18, ARTIFACT_REF)
+    assert application.state.repository is None
+    assert rows(database) == [row]
+
+
+def test_invalid_model_does_not_create_database(api_bundle, tmp_path):
+    package, loader, _ = api_bundle
+    loader.side_effect = ValueError("Invalid model")
+    database = tmp_path / "predictions.sqlite"
+    with (
+        pytest.raises(ValueError, match="Invalid model"),
+        TestClient(create_app(settings=sql_settings(package, database))),
+    ):
+        pytest.fail("Invalid model must prevent startup")
+    assert not database.exists()
+
+
+def test_sql_lifespan_closes_owned_engines(api_bundle, tmp_path, monkeypatch):
+    package, _, _ = api_bundle
+    first = create_app(settings=sql_settings(package, tmp_path / "first.sqlite"))
+    second = create_app(settings=sql_settings(package, tmp_path / "second.sqlite"))
+    close = Mock(side_effect=SqlPredictionRepository.close)
+    monkeypatch.setattr(SqlPredictionRepository, "close", lambda self: close(self))
+    with TestClient(first), TestClient(second):
+        one, two = first.state.repository, second.state.repository
+        assert one._engine is not two._engine
+    assert close.call_args_list == [((two,), {}), ((one,), {})]
+    assert first.state.repository is second.state.repository is None
+
+
+def test_sql_invalid_database_prevents_startup(api_bundle, tmp_path):
+    package, _, _ = api_bundle
+    with (
+        pytest.raises(PersistenceError, match="Database initialization failed"),
+        TestClient(create_app(settings=sql_settings(package, tmp_path / "missing" / "db.sqlite"))),
+    ):
+        pytest.fail("Database must be available")

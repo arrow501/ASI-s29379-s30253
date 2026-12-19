@@ -66,8 +66,6 @@ def create_app(
         else:
             configuration = settings
 
-        active_repository = create_repository(configuration, override=repository)
-
         package_dir = configuration.model_package_path
         receipt = _read_model_receipt(package_dir)
         model, metadata = load_model_package(package_dir)
@@ -76,21 +74,26 @@ def create_app(
             if receipt.get(name) != metadata[name]:
                 raise ValueError(f"Model receipt {name} does not match package metadata.")
 
-        application.state.settings = configuration
-        application.state.repository = active_repository
-        application.state.model = model
-        application.state.model_metadata = metadata
-        application.state.model_version = receipt["artifact_ref"]
-        application.state.persistence = configuration.persistence_mode
+        active_repository = create_repository(configuration, override=repository)
         try:
+            application.state.settings = configuration
+            application.state.repository = active_repository
+            application.state.model = model
+            application.state.model_metadata = metadata
+            application.state.model_version = receipt["artifact_ref"]
+            application.state.persistence = configuration.persistence_mode
             yield
         finally:
-            application.state.repository = None
-            application.state.settings = None
-            application.state.model = None
-            application.state.model_metadata = None
-            application.state.model_version = None
-            application.state.persistence = None
+            try:
+                if repository is None:
+                    active_repository.close()
+            finally:
+                application.state.repository = None
+                application.state.settings = None
+                application.state.model = None
+                application.state.model_metadata = None
+                application.state.model_version = None
+                application.state.persistence = None
 
     application = FastAPI(title="Bank Marketing API", lifespan=lifespan)
 
