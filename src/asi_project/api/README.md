@@ -467,7 +467,8 @@ Testy repository obejmują brak plików i połączeń SQLite w disabled, wstrzyk
 repository, przekazanie rekordu i jego oryginalnego payloadu, kolejność operacji,
 brak zapisu po błędach oraz obsługę PersistenceError bez ponowienia i fallbacku.
 
-Testy nie wymagają W&B online ani produkcyjnego artefaktu.
+CI sprawdza również instalację i współpracę bibliotek HTTP oraz SQLite w testach pre-flight.
+Testy nie wymagają W&B online, treningu AutoGluona ani produkcyjnego artefaktu.
 Testy jednostkowe nie zastępują późniejszego smoke testu rzeczywistego
 modelu w kontenerze z SQLite.
 

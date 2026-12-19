@@ -42,10 +42,12 @@ jobs:
       - name: Cache pip (Sprinty 2–4)
         uses: actions/cache@v4
         with:
-          path: ~/.cache/pip
-          key: pip-${{ runner.os }}-${{ hashFiles('requirements/preflight-s2.txt', 'requirements/preflight-s3.txt', 'requirements/preflight-s4.txt', 'requirements/benchmark-s3.txt', 'constraints.txt') }}
+          path: ${{ runner.temp }}/pip-cache
+          key: pip-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('environment.yml', 'requirements/preflight-s2.txt', 'requirements/preflight-s3.txt', 'requirements/preflight-s4.txt', 'requirements/benchmark-s3.txt', 'constraints.txt') }}
 
       - name: Instalacja zależności Sprintów 2–4
+        env:
+          PIP_CACHE_DIR: ${{ runner.temp }}/pip-cache
         run: |
           python -m pip install -r requirements/preflight-s2.txt -c constraints.txt
           python -m pip install -r requirements/preflight-s3.txt -c constraints.txt
@@ -107,6 +109,6 @@ jobs:
         if: always()
         run: python scripts/check_dod.py --sprint 1
 
-      # S4: pytest wykrywa testy API z modelem testowym i tymczasową SQLite.
+      # S4: pytest sprawdza pre-flight bibliotek i wykryje testy API po implementacji.
       # Prawdziwy kontener, model i smoke z SQLite są sprawdzane lokalnie poza CI.
       # S6 (OPTIONAL): deploy z CI jako osobny workflow
