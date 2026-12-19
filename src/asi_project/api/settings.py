@@ -26,7 +26,7 @@ class ApiSettings(BaseSettings):
     database_url: SecretStr | None = Field(
         default=None, validation_alias="DATABASE_URL", repr=False
     )
-    api_key: SecretStr | None = Field(default=None, validation_alias="API_KEY", repr=False)
+    api_key: SecretStr = Field(validation_alias="API_KEY", repr=False)
     port: int = Field(default=8000, ge=1, le=65535, validation_alias="PORT")
 
     @field_validator("model_package_path", mode="before")
@@ -43,7 +43,7 @@ class ApiSettings(BaseSettings):
         """Wyznacza ścieżkę względem katalogu, z którego uruchomiono aplikację."""
         return value.expanduser().resolve()
 
-    @field_validator("api_key", "database_url", mode="before")
+    @field_validator("database_url", mode="before")
     @classmethod
     def validate_optional_secret(cls, value: object) -> object:
         """Traktuje pusty wpis jako brak i odrzuca same białe znaki."""
@@ -52,6 +52,13 @@ class ApiSettings(BaseSettings):
             return None
         if isinstance(secret, str) and not secret.strip():
             raise ValueError("Optional secret must not contain only whitespace.")
+        return value
+
+    @field_validator("api_key")
+    @classmethod
+    def require_api_key(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            raise ValueError("API_KEY must not be blank.")
         return value
 
     @field_validator("port", mode="before")

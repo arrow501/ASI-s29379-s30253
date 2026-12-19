@@ -48,6 +48,11 @@ opisują środowisko, separatory, wersje artefaktów i lokalizację potwierdzeń
 Komendy odbioru S3-4 i rozróżnienie lokalnego CI od W&B online:
 [smoke test produkcyjnego modelu](../docs/notes/sprint-3-smoke-test.md).
 
+## Sprint 4 — lokalna konfiguracja API
+
+`python scripts/setup_api_env.py` przygotowuje `.env` i losowy klucz API.
+Zachowuje istniejące wartości i nie wypisuje sekretu.
+
 ## Future scaffold (Sprinty 4–6)
 
 > Scaffold for Sprints 4–6 — do not implement before these sprints.

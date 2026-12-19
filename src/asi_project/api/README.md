@@ -21,11 +21,10 @@ Zaimplementowano:
 
 Kolejne kroki obejmują:
 
-- autoryzację i logi JSON w S4-2;
+- logi JSON w S4-2;
 - kontener i końcowy smoke test.
 
-Obecnie oba endpointy są dostępne bez tokenu. Autoryzację `/predict` dodaje S4-2.
-Przygotowanie ustawienia `API_KEY` nie oznacza jeszcze sprawdzania tokenu.
+`/predict` wymaga `X-API-Key`, a `/healthz` pozostaje dostępne bez tokenu.
 
 ## Pliki
 
@@ -116,10 +115,10 @@ Kolejność pierwszeństwa:
 | `MODEL_PACKAGE_PATH` | Wymagana, niepusta ścieżka lokalnego pakietu modelu |
 | `PERSISTENCE_MODE` | `disabled` albo `sql`; domyślnie `disabled` |
 | `DATABASE_URL` | Adres bazy wymagany dla konfiguracji `sql`; opcjonalny dla `disabled` |
-| `API_KEY` | Opcjonalny sekret przygotowany do przyszłej autoryzacji |
+| `API_KEY` | Wymagany niepusty sekret w obu trybach persistence |
 | `PORT` | Liczba całkowita od 1 do 65535; domyślnie 8000 |
 
-Puste `DATABASE_URL=` i `API_KEY=` oznaczają brak wartości.
+Pusty `DATABASE_URL=` oznacza brak wartości. Pusty `API_KEY` przerywa start.
 Wartości składające się wyłącznie z białych znaków są odrzucane.
 Adres bazy jest w ApiSettings sprawdzany pod kątem obecności i niepustości;
 obsługa konkretnego połączenia należy do implementacji SQL.
@@ -150,13 +149,16 @@ nie konfigurujemy niezależnej, ręcznie wpisanej wersji.
 Szablon znajduje się w `src/asi_project/api/.env.example`, a rzeczywisty `.env`
 powinien znajdować się w katalogu repozytorium.
 
-PowerShell, w katalogu repozytorium. Utwórz lokalny plik tylko jeśli jeszcze nie istnieje:
+W katalogu repozytorium uruchom:
 
-```powershell
-if (-not (Test-Path .env)) {
-    Copy-Item src/asi_project/api/.env.example .env
-}
+```bash
+python scripts/setup_api_env.py
 ```
+
+Skrypt tworzy `.env` z szablonu, jeśli go brakuje, i generuje losowy `API_KEY`,
+jeżeli pole jest puste lub nieobecne. Zachowuje pozostałe ustawienia i istniejący
+klucz. Zmienne środowiskowe mają pierwszeństwo. Aby zmienić lokalny klucz,
+wyczyść jego wartość w `.env`, uruchom skrypt ponownie i zrestartuj usługę.
 
 W `.env` ustaw rzeczywisty katalog wcześniej pobranego pakietu i wybrany port.
 Obok pakietu musi pozostać pasujące potwierdzenie `.wandb.json`.
@@ -332,10 +334,12 @@ Nie zaokrąglamy prawdopodobieństwa przed zastosowaniem progu.
 ### Przykład wywołania i błędy
 
 Zapisz pokazany wyżej obiekt JSON w lokalnym pliku `request.json`, a następnie
-wykonaj dla portu 8000:
+wykonaj dla portu 8000, po ustawieniu lokalnego `$env:API_KEY` na wartość z `.env`.
+Możesz też użyć `/docs` i przycisku **Authorize**:
 
 ```powershell
 Invoke-RestMethod -Uri http://127.0.0.1:8000/predict -Method Post `
+    -Headers @{ "X-API-Key" = $env:API_KEY } `
     -ContentType "application/json" -InFile request.json
 ```
 
@@ -347,8 +351,7 @@ Błąd backendu lub niepoprawny wynik modelu zwraca 500 ze stałym JSON-em:
 ```
 
 Nie zwracamy szczegółów technicznych backendu. Poprawny wynik jest przekazywany
-do repository; domyślne `disabled` nie wykonuje zapisu. Kontrola tokenu pozostaje
-kolejnym krokiem.
+do repository; domyślne `disabled` nie wykonuje zapisu.
 
 ## Repository i tryby persistence
 
@@ -418,14 +421,15 @@ zatwierdzoną transakcję w trybie `sql`. Nieudana transakcja jest wycofywana,
 a błąd zapisu zgłaszany jako `PersistenceError`. Endpoint nie zarządza SQL.
 Testy sprawdzają rzeczywisty zapis i odzyskanie działania po awarii SQLite.
 
-Autoryzacja dodawana w S4-2 będzie korzystać z nagłówka:
+Autoryzacja korzysta z nagłówka:
 
 ```text
 X-API-Key: <wartość API_KEY>
 ```
 
-Brak lub zły token spowoduje 401 bez predykcji i zapisu. `/healthz` pozostanie
-otwarte. `disabled` wyłączy zapis, nie autoryzację kompletnej aplikacji.
+Brak lub zły token powoduje 401 przed odczytem body, bez predykcji i zapisu.
+`/healthz` pozostaje otwarte. Oba tryby wymagają klucza do predykcji.
+W Compose i Cloud Run przekazujemy ten sam `API_KEY` przez środowisko.
 
 Logi JSON będą zawierać informacje techniczne bez pełnego payloadu,
 tokenów i innych sekretów.

@@ -121,7 +121,12 @@ def test_default_repository_is_created_once_and_cleared_on_shutdown(api_bundle, 
         repository = application.state.repository
         assert isinstance(repository, DisabledPredictionRepository)
         for _ in range(2):
-            assert client.post("/predict", json=request_data).status_code == 200
+            assert (
+                client.post(
+                    "/predict", headers={"X-API-Key": "test-api-key"}, json=request_data
+                ).status_code
+                == 200
+            )
             assert application.state.repository is repository
     loader.assert_called_once()
     assert application.state.repository is None
@@ -142,7 +147,7 @@ def test_predict_passes_complete_record_with_input_before_normalization(api_bund
     with TestClient(
         create_app(package_dir, persistence_mode="disabled", repository=repository)
     ) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
     assert response.status_code == 200
     assert repository.calls == 1 and len(repository.records) == 1
     record = repository.records[0]
@@ -164,7 +169,12 @@ def test_explicit_nulls_remain_null_in_record(api_bundle, request_data):
     with TestClient(
         create_app(package_dir, persistence_mode="disabled", repository=repository)
     ) as client:
-        assert client.post("/predict", json=request_data).status_code == 200
+        assert (
+            client.post(
+                "/predict", headers={"X-API-Key": "test-api-key"}, json=request_data
+            ).status_code
+            == 200
+        )
     assert repository.records[0].input_payload["pdays"] is None
 
 
@@ -174,9 +184,19 @@ def test_each_successful_request_has_its_own_record(api_bundle, request_data):
     with TestClient(
         create_app(package_dir, persistence_mode="disabled", repository=repository)
     ) as client:
-        assert client.post("/predict", json=request_data).status_code == 200
+        assert (
+            client.post(
+                "/predict", headers={"X-API-Key": "test-api-key"}, json=request_data
+            ).status_code
+            == 200
+        )
         request_data["age"] = 60
-        assert client.post("/predict", json=request_data).status_code == 200
+        assert (
+            client.post(
+                "/predict", headers={"X-API-Key": "test-api-key"}, json=request_data
+            ).status_code
+            == 200
+        )
     assert repository.calls == 2
     assert repository.records[0].input_payload["age"] == 35
     assert repository.records[1].input_payload["age"] == 60
@@ -198,7 +218,7 @@ def test_save_runs_after_prediction_before_success_response(api_bundle, request_
     with TestClient(
         create_app(package_dir, persistence_mode="disabled", repository=repository)
     ) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
     assert response.status_code == 200
     assert events == ["predict", "save"]
 
@@ -225,7 +245,7 @@ def test_invalid_input_does_not_predict_or_save(api_bundle, request_data, change
     with TestClient(
         create_app(package_dir, persistence_mode="disabled", repository=repository)
     ) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
     assert response.status_code == 422
     assert repository.calls == 0
     predictor.assert_not_called()
@@ -238,7 +258,7 @@ def test_prediction_failure_does_not_save(api_bundle, request_data):
     with TestClient(
         create_app(package_dir, persistence_mode="disabled", repository=repository)
     ) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
     assert response.status_code == 500
     assert repository.calls == 0
 
@@ -258,7 +278,7 @@ def test_invalid_prediction_result_does_not_save(api_bundle, request_data, failu
     with TestClient(
         create_app(package_dir, persistence_mode="disabled", repository=repository)
     ) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
     assert response.status_code == 500
     assert repository.calls == 0
 
@@ -269,7 +289,7 @@ def test_persistence_error_returns_503_without_retry_or_fallback(api_bundle, req
     repository.failure = PersistenceError("Private database failure.")
     application = create_app(package_dir, persistence_mode="disabled", repository=repository)
     with TestClient(application) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
         assert application.state.repository is repository
         assert client.get("/healthz").status_code == 200
     assert response.status_code == 503
@@ -287,9 +307,19 @@ def test_repository_can_be_used_after_a_reported_save_failure(api_bundle, reques
     with TestClient(
         create_app(package_dir, persistence_mode="disabled", repository=repository)
     ) as client:
-        assert client.post("/predict", json=request_data).status_code == 503
+        assert (
+            client.post(
+                "/predict", headers={"X-API-Key": "test-api-key"}, json=request_data
+            ).status_code
+            == 503
+        )
         repository.failure = None
-        assert client.post("/predict", json=request_data).status_code == 200
+        assert (
+            client.post(
+                "/predict", headers={"X-API-Key": "test-api-key"}, json=request_data
+            ).status_code
+            == 200
+        )
     assert repository.calls == 2
     assert len(repository.records) == 1
 
@@ -300,7 +330,7 @@ def test_unexpected_repository_bug_is_not_reported_as_success(api_bundle, reques
     repository.failure = RuntimeError("Private programming error.")
     application = create_app(package_dir, persistence_mode="disabled", repository=repository)
     with TestClient(application, raise_server_exceptions=False) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
     assert response.status_code == 500
     assert "Private programming" not in response.text
     assert repository.calls == 1
@@ -328,7 +358,12 @@ def test_sql_override_is_caller_owned(api_bundle, tmp_path, request_data):
     with TestClient(
         create_app(settings=sql_settings(package, database), repository=repository)
     ) as client:
-        assert client.post("/predict", json=request_data).status_code == 200
+        assert (
+            client.post(
+                "/predict", headers={"X-API-Key": "test-api-key"}, json=request_data
+            ).status_code
+            == 200
+        )
     repository.save_prediction.assert_called_once()
     repository.close.assert_not_called()
     assert not database.exists()
@@ -342,23 +377,33 @@ def test_sql_http_write_and_recovery(api_bundle, tmp_path, request_data):
     with TestClient(application) as client:
         assert client.get("/healthz").json()["persistence"] == "sql"
         assert rows(database) == []
-        assert client.post("/predict", json=dict(request_data, age="35")).status_code == 422
+        assert (
+            client.post(
+                "/predict", headers={"X-API-Key": "test-api-key"}, json=dict(request_data, age="35")
+            ).status_code
+            == 422
+        )
         assert rows(database) == []
         predictor.side_effect = RuntimeError("Private model failure")
-        assert client.post("/predict", json=request_data).status_code == 500
+        assert (
+            client.post(
+                "/predict", headers={"X-API-Key": "test-api-key"}, json=request_data
+            ).status_code
+            == 500
+        )
         assert rows(database) == []
         predictor.side_effect = None
         with closing(sqlite3.connect(database)) as connection, connection:
             connection.execute(
                 "CREATE TRIGGER reject_prediction BEFORE INSERT ON predictions BEGIN SELECT RAISE(ABORT, 'private failure'); END"
             )
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
         assert response.status_code == 503
         assert response.json() == {"detail": "Prediction persistence failed."}
         assert rows(database) == []
         with closing(sqlite3.connect(database)) as connection, connection:
             connection.execute("DROP TRIGGER reject_prediction")
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
         assert response.status_code == 200
         assert response.json() == {
             "prediction": "yes",
@@ -405,3 +450,56 @@ def test_sql_invalid_database_prevents_startup(api_bundle, tmp_path):
         TestClient(create_app(settings=sql_settings(package, tmp_path / "missing" / "db.sqlite"))),
     ):
         pytest.fail("Database must be available")
+
+
+@pytest.mark.parametrize("mode", ["sql", "disabled"])
+@pytest.mark.parametrize("key", [None, "wrong", "test-api-key"])
+@pytest.mark.parametrize("body", ["valid", "invalid", "malformed"])
+def test_authentication_matrix(api_bundle, tmp_path, request_data, mode, key, body):
+    package, _, predictor = api_bundle
+    database = tmp_path / "auth.sqlite"
+    settings = ApiSettings(
+        MODEL_PACKAGE_PATH=package,
+        PERSISTENCE_MODE=mode,
+        DATABASE_URL=f"sqlite:///{database.as_posix()}",
+    )
+    headers = {"Content-Type": "application/json"}
+    if key is not None:
+        headers["X-API-Key"] = key
+    payload = (
+        "{invalid"
+        if body == "malformed"
+        else json.dumps(dict(request_data, age="bad") if body == "invalid" else request_data)
+    )
+    expected = 401 if key != "test-api-key" else 200 if body == "valid" else 422
+    with TestClient(create_app(settings=settings)) as client:
+        assert client.get("/healthz").status_code == 200
+        response = client.post("/predict", headers=headers, content=payload)
+        assert response.status_code == expected
+        assert predictor.call_count == int(expected == 200)
+        if mode == "sql":
+            assert len(rows(database)) == int(expected == 200)
+        else:
+            assert not database.exists()
+
+
+def test_duplicate_and_non_ascii_header_rejected(api_bundle, request_data):
+    package, _, predictor = api_bundle
+    with TestClient(create_app(package)) as client:
+        for headers in [
+            [("X-API-Key", "test-api-key"), ("X-API-Key", "test-api-key")],
+            [(b"X-API-Key", b"\xff")],
+        ]:
+            assert client.post("/predict", headers=headers, json=request_data).status_code == 401
+    predictor.assert_not_called()
+
+
+def test_openapi_declares_key_security():
+    schema = create_app().openapi()
+    assert schema["components"]["securitySchemes"]["APIKeyHeader"] == {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+    }
+    assert schema["paths"]["/predict"]["post"]["security"] == [{"APIKeyHeader": []}]
+    assert "security" not in schema["paths"]["/healthz"]["get"]

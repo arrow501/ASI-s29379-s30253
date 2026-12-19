@@ -4,11 +4,14 @@ import json
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
+from secrets import compare_digest
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from fastapi.security import APIKeyHeader
 
 from asi_project.api.repository import (
     PersistenceError,
@@ -21,6 +24,25 @@ from asi_project.api.settings import ApiSettings
 from asi_project.model_package import load_model_package, predict_model_package
 
 _VERSION_REF = re.compile(r"[^/:\s]+/[^/:\s]+/[^/:\s]+:v[0-9]+")
+
+
+_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+class AuthenticatedRoute(APIRoute):
+    """Sprawdza klucz przed odczytem i walidacją body."""
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def authenticated(request: Request):
+            values = request.headers.getlist("X-API-Key")
+            expected = request.app.state.settings.api_key.get_secret_value().encode("utf-8")
+            if len(values) != 1 or not compare_digest(values[0].encode("latin-1"), expected):
+                raise HTTPException(status_code=401, detail="Invalid or missing API key.")
+            return await handler(request)
+
+        return authenticated
 
 
 def _read_model_receipt(package_dir: Path) -> dict:
@@ -112,7 +134,15 @@ def create_app(
             persistence=request.app.state.persistence,
         )
 
-    @application.post("/predict", response_model=PredictionResponse)
+    protected = APIRouter(route_class=AuthenticatedRoute)
+
+    # Zależność deklaruje schemat bezpieczeństwa w OpenAPI.
+    @protected.post(
+        "/predict",
+        response_model=PredictionResponse,
+        dependencies=[Depends(_api_key_header)],
+        responses={401: {"description": "Invalid or missing API key"}},
+    )
     def predict(payload: PredictionRequest, request: Request) -> PredictionResponse:
         """Przewiduje jeden rekord przez wspólną obsługę pakietu i zapisany próg."""
         raw_data = pd.DataFrame([payload.model_dump()])
@@ -153,6 +183,7 @@ def create_app(
 
         return response
 
+    application.include_router(protected)
     return application
 
 
