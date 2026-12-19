@@ -44,5 +44,7 @@ aplikacji ustala zespół; scaffold nie zawiera gotowego `app.py`.
 - Log: jedna linia JSON na predykcję bez ujawniania sekretów.
 - Przed demo: test na **rzeczywistym modelu w kontenerze**, nie tylko na mocku.
 
-W CI testujemy logikę API bez W&B online, bez treningu AutoGluona i bez
-prawdziwego artefaktu. Nie zastępuje to lokalnego smoke testu produkcyjnego modelu.
+Na etapie pre-flight CI sprawdza instalację i współpracę bibliotek HTTP oraz SQLite.
+Po implementacji API testy jego logiki będą działać bez W&B online, bez treningu
+AutoGluona i bez prawdziwego artefaktu. Osobno wykonujemy lokalny smoke test
+produkcyjnego modelu.
