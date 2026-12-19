@@ -66,7 +66,8 @@ cd <katalog repozytorium>
 conda env create -f environment.yml
 conda activate asi-ml
 python -m pip install --no-deps -e .
-python -m pip install -r requirements/preflight-s2.txt -r requirements/preflight-s3.txt -r requirements/benchmark-s3.txt -c constraints.txt
+python -m pip install -r requirements/preflight-s2.txt -r requirements/preflight-s3.txt -r requirements/preflight-s4.txt -r requirements/benchmark-s3.txt -c constraints.txt
+python -m pip check
 pre-commit install
 python scripts/check_env.py
 pytest
@@ -75,7 +76,8 @@ pytest
 Jeśli środowisko `asi-ml` już istnieje, zamiast tworzenia użyj
 `conda env update -n asi-ml -f environment.yml --prune`, a następnie powtórz instalacje pip.
 Pełny test pakietu AutoGluona włączysz przez `pytest --run-autogluon-package`.
-Podstawowe CI nie instaluje AutoGluona ani W&B; sprawdza baseline i lokalny pakiet.
+Podstawowe CI instaluje zależności Sprintów 2–4, sprawdza baseline i lokalny pakiet
+bez treningu AutoGluona i połączenia z W&B.
 Instrukcja niezależnego pobrania modelu: [smoke production](docs/notes/sprint-3-smoke-test.md).
 
 ### Workspace w VS Code
@@ -299,5 +301,6 @@ kontraktów. Bazowe moduły S1 zachowują niezależność od Kedro, W&B i AutoGl
 | `docs/sprints/`, `github_issues/` | S1–S6 | wymagania sprintów |
 
 Ogólną architekturę warstw opisuje [`docs/architecture.md`](docs/architecture.md).
-Przypięte instalacje kolejnych sprintów: `requirements/preflight-s2.txt` (Kedro, pod koniec S1)
-i `requirements/preflight-s3.txt` (W&B i AutoGluon, pod koniec S2).
+Przypięte instalacje kolejnych sprintów: `requirements/preflight-s2.txt` (Kedro, pod koniec S1),
+`requirements/preflight-s3.txt` (W&B i AutoGluon, pod koniec S2) oraz
+`requirements/preflight-s4.txt` (FastAPI, Uvicorn, SQLAlchemy i testy HTTP).

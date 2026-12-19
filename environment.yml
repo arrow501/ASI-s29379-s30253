@@ -1,8 +1,9 @@
-# Wspólne środowisko bazowe S1–S3: Python i biblioteki ML.
+# Wspólne środowisko bazowe S1–S4: Python i biblioteki ML.
 # Nowa instalacja: conda env create -f environment.yml
 # Aktualizacja: conda env update -n asi-ml -f environment.yml --prune
 # Następnie aktywuj asi-ml i zainstaluj requirements/preflight-s2.txt,
-# requirements/preflight-s3.txt oraz requirements/benchmark-s3.txt z -c constraints.txt.
+# requirements/preflight-s3.txt, requirements/preflight-s4.txt oraz
+# requirements/benchmark-s3.txt z -c constraints.txt.
 # Weryfikacja: python scripts/check_env.py --autogluon
 name: asi-ml
 channels:

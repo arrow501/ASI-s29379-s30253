@@ -7,6 +7,7 @@ import shutil
 import subprocess
 
 import pytest
+import yaml
 
 FUTURE_PACKAGES = {
     "autogluon",
@@ -106,3 +107,33 @@ def test_dod_report_has_placeholders_for_future_sprints(repo_root):
     for sprint in range(2, 7):
         assert module.main(["--sprint", str(sprint)]) == 0
         assert module.main(["--sprint", str(sprint), "--strict"]) == 2
+
+
+def test_ci_installs_sprint_dependencies_before_pytest(repo_root):
+    workflow = yaml.safe_load((repo_root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    job = workflow["jobs"]["checks"]
+    assert "if" not in job
+    assert not job.get("continue-on-error", False)
+    commands = [
+        line.strip()
+        for step in job["steps"]
+        if "if" not in step and not step.get("continue-on-error", False)
+        for line in step.get("run", "").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    pytest_index = commands.index("pytest")
+    pip_check_index = commands.index("python -m pip check")
+    for requirements in (
+        "preflight-s2.txt",
+        "preflight-s3.txt",
+        "preflight-s4.txt",
+        "benchmark-s3.txt",
+    ):
+        command = f"python -m pip install -r requirements/{requirements} -c constraints.txt"
+        assert commands.index(command) < pip_check_index < pytest_index
+    assert commands.index("kedro registry list") < pytest_index
+    assert commands.index("python -m pip install --no-deps -e .") < pytest_index
+    assert any(
+        "from fastapi.testclient import TestClient" in cmd for cmd in commands[:pytest_index]
+    )
+    assert workflow["env"]["WANDB_MODE"] == "disabled"
