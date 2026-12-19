@@ -415,7 +415,9 @@ pozostają błędami serwera 500, zamiast udawać poprawny zapis.
 
 ## Transakcje i dalsze kroki
 
-Repository SQL korzysta z osobnej sesji dla każdego zapisu. HTTP 200 oznacza
+Repository SQL korzysta z osobnej sesji dla każdego zapisu. SQLite ma jednego
+writera, więc pula połączeń kolejkuje zapisy w obrębie jednej instancji API.
+Blokada przez zewnętrzny proces może nadal spowodować HTTP 503. HTTP 200 oznacza
 zatwierdzoną transakcję w trybie `sql`. Nieudana transakcja jest wycofywana,
 a błąd zapisu zgłaszany jako `PersistenceError`. Endpoint nie zarządza SQL.
 Testy sprawdzają rzeczywisty zapis i odzyskanie działania po awarii SQLite.

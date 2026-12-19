@@ -44,7 +44,8 @@ class SqlPredictionRepository(PredictionRepository):
         ):
             raise ValueError("DATABASE_URL must point to a SQLite file.")
         try:
-            self._engine = create_engine(url)
+            # SQLite ma jednego writera; kolejkuj zapisy wewnątrz instancji API.
+            self._engine = create_engine(url, pool_size=1, max_overflow=0)
             try:
                 Base.metadata.create_all(self._engine)
             except BaseException:

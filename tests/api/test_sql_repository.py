@@ -86,8 +86,13 @@ def test_failed_commit_rolls_back_and_next_save_succeeds(database, record):
     assert len(read_rows(path)) == 1
 
 
+def disable_busy_wait(connection, *_):
+    connection.execute("PRAGMA busy_timeout = 0").close()
+
+
 def test_concurrent_writes(database, record):
     path, _, repository = database
+    event.listen(repository._engine, "checkout", disable_busy_wait)
     with ThreadPoolExecutor(max_workers=4) as executor:
         list(executor.map(repository.save_prediction, [record] * 16))
     rows = read_rows(path)
@@ -126,3 +131,17 @@ def test_close_disposes_connections(database, record):
     repository.save_prediction(record)
     repository.close()
     assert len(connections) == 1
+
+
+def test_external_writer_lock_reports_failure_and_recovers(database, record):
+    path, _, repository = database
+    event.listen(repository._engine, "checkout", disable_busy_wait)
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        with pytest.raises(PersistenceError) as error:
+            repository.save_prediction(record)
+        assert isinstance(error.value.__context__.orig, sqlite3.OperationalError)
+        assert error.value.__context__.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY
+    assert read_rows(path) == []
+    repository.save_prediction(record)
+    assert len(read_rows(path)) == 1
