@@ -15,13 +15,12 @@ Zaimplementowano:
 - interfejs repository, klasę rekordu predykcji i implementacje `disabled` i `sql`;
 - przekazanie poprawnej predykcji do repository przed odpowiedzią HTTP;
 - mapowanie `PersistenceError` na HTTP 503;
+- logi JSON predykcji na stdout;
 - wczytanie lokalnego pakietu modelu podczas startu aplikacji;
 - odczyt konkretnej wersji z potwierdzenia artefaktu;
 - sprawdzenie zgodności SHA i fingerprintu danych między potwierdzeniem a pakietem.
 
 Kolejne kroki obejmują:
-
-- logi JSON w S4-2;
 - kontener i końcowy smoke test.
 
 `/predict` wymaga `X-API-Key`, a `/healthz` pozostaje dostępne bez tokenu.
@@ -431,8 +430,25 @@ Brak lub zły token powoduje 401 przed odczytem body, bez predykcji i zapisu.
 `/healthz` pozostaje otwarte. Oba tryby wymagają klucza do predykcji.
 W Compose i Cloud Run przekazujemy ten sam `API_KEY` przez środowisko.
 
-Logi JSON będą zawierać informacje techniczne bez pełnego payloadu,
-tokenów i innych sekretów.
+## Logi predykcji
+
+Każda wykonana próba predykcji emituje jedną linię JSON na stdout.
+Przykład udanej predykcji:
+
+```json
+{"timestamp":"2026-12-19T15:00:00Z","severity":"INFO","event":"prediction","request_id":"a9b70a58-f8af-41ea-87ae-b0b37b7cf572","model_version":"team/project/model:v0","persistence":"sql","status":"success","http_status":200,"duration_ms":12.4,"prediction":"yes","probability_positive":0.18}
+```
+
+Sukces pojawia się po zakończeniu zapisu (commit w trybie `sql`). Błąd modelu
+(500) ma status `prediction_failed`, a błąd zapisu (503 lub nieoczekiwany 500)
+`persistence_failed`. Błędy mają severity `ERROR`. Żądania odrzucone przed
+predykcją (401, 422) i healthcheck nie tworzą zdarzenia predykcji.
+Czas obejmuje predykcję i zapis; identyfikator służy do rozróżnienia zdarzeń.
+Log nie zawiera payloadu, nagłówków, sekretów ani treści wyjątków.
+Uvicorn może dodatkowo emitować własne access logi.
+
+Uruchom API i wykonaj predykcję przez `/docs` po autoryzacji. Linia JSON
+pojawi się w terminalu, a później w logach kontenera lub Cloud Logging.
 
 ## Testy
 

@@ -5,6 +5,7 @@ import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from secrets import compare_digest
+from time import perf_counter
 
 import pandas as pd
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
@@ -13,6 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.security import APIKeyHeader
 
+from asi_project.api.prediction_logging import create_prediction_logger, log_prediction
 from asi_project.api.repository import (
     PersistenceError,
     PredictionRecord,
@@ -98,6 +100,7 @@ def create_app(
 
         active_repository = create_repository(configuration, override=repository)
         try:
+            application.state.prediction_logger = create_prediction_logger()
             application.state.settings = configuration
             application.state.repository = active_repository
             application.state.model = model
@@ -110,6 +113,7 @@ def create_app(
                 if repository is None:
                     active_repository.close()
             finally:
+                application.state.prediction_logger = None
                 application.state.repository = None
                 application.state.settings = None
                 application.state.model = None
@@ -145,43 +149,68 @@ def create_app(
     )
     def predict(payload: PredictionRequest, request: Request) -> PredictionResponse:
         """Przewiduje jeden rekord przez wspólną obsługę pakietu i zapisany próg."""
-        raw_data = pd.DataFrame([payload.model_dump()])
+        started = perf_counter()
+        status, http_status = "prediction_failed", 500
+        response = None
         try:
-            result = predict_model_package(
-                request.app.state.model,
-                request.app.state.model_metadata,
-                raw_data,
-            )
-            if (
-                not isinstance(result, pd.DataFrame)
-                or result.shape != (1, 2)
-                or set(result.columns) != {"prediction", "probability_positive"}
-                or not result.index.equals(raw_data.index)
-            ):
-                raise ValueError("Prediction must return one matching row and two result columns.")
+            try:
+                raw_data = pd.DataFrame([payload.model_dump()])
+                result = predict_model_package(
+                    request.app.state.model,
+                    request.app.state.model_metadata,
+                    raw_data,
+                )
+                if (
+                    not isinstance(result, pd.DataFrame)
+                    or result.shape != (1, 2)
+                    or set(result.columns) != {"prediction", "probability_positive"}
+                    or not result.index.equals(raw_data.index)
+                ):
+                    raise ValueError(
+                        "Prediction must return one matching row and two result columns."
+                    )
 
-            row = result.iloc[0]
-            response = PredictionResponse(
-                prediction=row["prediction"],
-                probability_positive=row["probability_positive"],
+                row = result.iloc[0]
+                response = PredictionResponse(
+                    prediction=row["prediction"],
+                    probability_positive=row["probability_positive"],
+                    model_version=request.app.state.model_version,
+                )
+            except Exception as error:
+                # Klient dostaje stały komunikat, a przyczyna pozostaje w łańcuchu wyjątków.
+                raise HTTPException(status_code=500, detail="Prediction failed.") from error
+
+            record = PredictionRecord(
+                input_payload=payload.model_dump(),
+                prediction=response.prediction,
+                probability_positive=response.probability_positive,
+                model_version=response.model_version,
+            )
+            status = "persistence_failed"
+            try:
+                request.app.state.repository.save_prediction(record)
+            except PersistenceError:
+                http_status = 503
+                raise HTTPException(
+                    status_code=503, detail="Prediction persistence failed."
+                ) from None
+            except Exception:
+                raise HTTPException(
+                    status_code=500, detail="Prediction persistence failed."
+                ) from None
+
+            status, http_status = "success", 200
+            return response
+        finally:
+            log_prediction(
+                request.app.state.prediction_logger,
+                started=started,
                 model_version=request.app.state.model_version,
+                persistence=request.app.state.persistence,
+                status=status,
+                http_status=http_status,
+                response=response,
             )
-        except Exception as error:
-            # Klient dostaje stały komunikat, a przyczyna pozostaje w łańcuchu wyjątków.
-            raise HTTPException(status_code=500, detail="Prediction failed.") from error
-
-        record = PredictionRecord(
-            input_payload=payload.model_dump(),
-            prediction=response.prediction,
-            probability_positive=response.probability_positive,
-            model_version=response.model_version,
-        )
-        try:
-            request.app.state.repository.save_prediction(record)
-        except PersistenceError as error:
-            raise HTTPException(status_code=503, detail="Prediction persistence failed.") from error
-
-        return response
 
     application.include_router(protected)
     return application

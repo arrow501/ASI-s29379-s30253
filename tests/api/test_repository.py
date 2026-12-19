@@ -324,7 +324,7 @@ def test_repository_can_be_used_after_a_reported_save_failure(api_bundle, reques
     assert len(repository.records) == 1
 
 
-def test_unexpected_repository_bug_is_not_reported_as_success(api_bundle, request_data):
+def test_unexpected_repository_bug_is_not_reported_as_success(api_bundle, request_data, capsys):
     package_dir, _, _ = api_bundle
     repository = RecordingRepository()
     repository.failure = RuntimeError("Private programming error.")
@@ -334,6 +334,10 @@ def test_unexpected_repository_bug_is_not_reported_as_success(api_bundle, reques
     assert response.status_code == 500
     assert "Private programming" not in response.text
     assert repository.calls == 1
+    output = capsys.readouterr().out
+    event = json.loads(output)
+    assert (event["http_status"], event["status"]) == (500, "persistence_failed")
+    assert "Private programming" not in output
 
 
 def sql_settings(package, database):
@@ -503,3 +507,93 @@ def test_openapi_declares_key_security():
     }
     assert schema["paths"]["/predict"]["post"]["security"] == [{"APIKeyHeader": []}]
     assert "security" not in schema["paths"]["/healthz"]["get"]
+
+
+@pytest.mark.parametrize("mode", ["sql", "disabled"])
+def test_prediction_logs_http_outcomes(
+    api_bundle, tmp_path, request_data, capsys, mode, monkeypatch
+):
+    from datetime import UTC, datetime
+    from uuid import UUID
+
+    package, _, predictor = api_bundle
+    database = tmp_path / "private-database-canary.sqlite"
+    settings = ApiSettings(
+        MODEL_PACKAGE_PATH=package,
+        PERSISTENCE_MODE=mode,
+        DATABASE_URL=f"sqlite:///{database.as_posix()}",
+        API_KEY="private-token-canary",
+    )
+    headers = {"X-API-Key": "private-token-canary"}
+    emit = api_module.log_prediction
+
+    def verify_committed_before_log(logger, **event):
+        if mode == "sql" and event["http_status"] == 200:
+            assert len(rows(database)) == 1
+        emit(logger, **event)
+
+    monkeypatch.setattr(api_module, "log_prediction", verify_committed_before_log)
+    application = create_app(settings=settings)
+    with TestClient(application) as client:
+        assert client.get("/healthz").status_code == 200
+        assert client.post("/predict", json=request_data).status_code == 401
+        assert (
+            client.post("/predict", headers=headers, json=dict(request_data, age="bad")).status_code
+            == 422
+        )
+        assert capsys.readouterr().out == ""
+        predictor.side_effect = RuntimeError("private-exception-canary")
+        assert client.post("/predict", headers=headers, json=request_data).status_code == 500
+        predictor.side_effect = None
+        if mode == "sql":
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute(
+                    "CREATE TRIGGER reject_prediction BEFORE INSERT ON predictions BEGIN SELECT RAISE(ABORT, 'private-exception-canary'); END"
+                )
+            assert client.post("/predict", headers=headers, json=request_data).status_code == 503
+            assert rows(database) == []
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute("DROP TRIGGER reject_prediction")
+        assert client.post("/predict", headers=headers, json=request_data).status_code == 200
+        if mode == "sql":
+            assert len(rows(database)) == 1
+    output = capsys.readouterr().out
+    events = [json.loads(line) for line in output.splitlines()]
+    expected = [(500, "prediction_failed")]
+    if mode == "sql":
+        expected.append((503, "persistence_failed"))
+    expected.append((200, "success"))
+    assert [(event["http_status"], event["status"]) for event in events] == expected
+    assert len({event["request_id"] for event in events}) == len(events)
+    for event in events:
+        assert UUID(event["request_id"]).version == 4
+        assert datetime.fromisoformat(event["timestamp"]).tzinfo == UTC
+        assert event["duration_ms"] >= 0
+        assert event["model_version"] == ARTIFACT_REF
+        assert event["persistence"] == mode
+        assert event["event"] == "prediction"
+        assert event["severity"] == ("INFO" if event["http_status"] == 200 else "ERROR")
+        assert ("prediction" in event) == (event["http_status"] == 200)
+        assert ("probability_positive" in event) == (event["http_status"] == 200)
+        assert "input_payload" not in event
+    assert events[-1]["prediction"] == "yes"
+    assert events[-1]["probability_positive"] == 0.18
+    assert "private-" not in output
+
+
+def test_concurrent_prediction_logs_are_complete(api_bundle, request_data, capsys):
+    from concurrent.futures import ThreadPoolExecutor
+
+    package, _, _ = api_bundle
+    with TestClient(create_app(package)) as first, TestClient(create_app(package)) as second:
+
+        def predict(client):
+            return client.post(
+                "/predict", headers={"X-API-Key": "test-api-key"}, json=request_data
+            ).status_code
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            assert list(executor.map(predict, [first, second] * 8)) == [200] * 16
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert len(events) == len({event["request_id"] for event in events}) == 16
+    assert all(event["status"] == "success" for event in events)
