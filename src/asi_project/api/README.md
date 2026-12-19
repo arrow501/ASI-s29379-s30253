@@ -248,12 +248,12 @@ pozostałe ograniczenia dotyczą wartości innych niż `null`.
 
 | Pole | Typ | Dopuszczalne wartości |
 | --- | --- | --- |
-| `age` | liczba całkowita | Większa od 0 |
+| `age` | liczba całkowita | Od 1 do `9223372036854775807` |
 | `balance` | liczba | Skończona; dopuszczalne wartości ujemne |
 | `day` | liczba całkowita | Od 1 do 31 |
-| `campaign` | liczba całkowita | Co najmniej 1 |
+| `campaign` | liczba całkowita | Od 1 do `9223372036854775807` |
 | `pdays` | liczba całkowita | od `-1` do `9223372036854775807` (zakres normalizacji `Int64`) |
-| `previous` | liczba całkowita | Wartość nieujemna |
+| `previous` | liczba całkowita | Od 0 do `9223372036854775807` |
 | `job` | tekst | `admin.`, `blue-collar`, `entrepreneur`, `housemaid`, `management`, `retired`, `self-employed`, `services`, `student`, `technician`, `unemployed`, `unknown` |
 | `marital` | tekst | `divorced`, `married`, `single` |
 | `education` | tekst | `primary`, `secondary`, `tertiary`, `unknown` |

@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from asi_project.api.repository import (
     PersistenceError,
@@ -91,6 +93,12 @@ def create_app(
             application.state.persistence = None
 
     application = FastAPI(title="Bank Marketing API", lifespan=lifespan)
+
+    @application.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
+        # Błędne wejście może zawierać NaN lub Infinity, których JSON nie obsługuje.
+        details = [{key: item[key] for key in ("loc", "msg", "type")} for item in error.errors()]
+        return JSONResponse(status_code=422, content={"detail": details})
 
     @application.get("/healthz", response_model=HealthResponse)
     def healthz(request: Request) -> HealthResponse:

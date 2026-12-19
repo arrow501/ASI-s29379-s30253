@@ -245,6 +245,32 @@ def test_wrong_payload_shape_returns_422_without_prediction(api_model, request_d
     model.predict_proba.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("age", 10**400),
+        ("campaign", 2**63),
+        ("previous", 10**400),
+        ("balance", float("nan")),
+        ("balance", float("inf")),
+        ("balance", -float("inf")),
+        ("balance", 10**400),
+    ],
+)
+def test_invalid_numeric_json_returns_422_without_prediction(api_model, request_data, field, value):
+    package_dir, model, _, _ = api_model
+    request_data[field] = value
+    with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
+        response = client.post(
+            "/predict",
+            content=json.dumps(request_data),
+            headers={"Content-Type": "application/json"},
+        )
+    assert response.status_code == 422
+    assert any(item["loc"] == ["body", field] for item in response.json()["detail"])
+    model.predict_proba.assert_not_called()
+
+
 def test_malformed_json_returns_422_without_prediction(api_model):
     package_dir, model, _, _ = api_model
     with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:

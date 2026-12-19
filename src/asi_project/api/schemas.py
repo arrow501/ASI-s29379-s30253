@@ -47,12 +47,12 @@ class _ApiSchema(BaseModel):
 class PredictionRequest(_ApiSchema):
     """Waliduje jeden rekord, zachowując wejście sprzed normalizacji."""
 
-    age: Annotated[int, Field(gt=0)] | None
+    age: Annotated[int, Field(gt=0, le=2**63 - 1)] | None
     balance: float | None
     day: Annotated[int, Field(ge=1, le=31)] | None
-    campaign: Annotated[int, Field(ge=1)] | None
+    campaign: Annotated[int, Field(ge=1, le=2**63 - 1)] | None
     pdays: Annotated[int, Field(ge=-1, le=2**63 - 1)] | None
-    previous: Annotated[int, Field(ge=0)] | None
+    previous: Annotated[int, Field(ge=0, le=2**63 - 1)] | None
     job: str | None
     marital: str | None
     education: str | None
