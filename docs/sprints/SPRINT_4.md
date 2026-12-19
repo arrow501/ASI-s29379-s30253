@@ -652,6 +652,36 @@ w jeden lokalny system uruchamiany przez Docker Compose.
 
 ---
 
+## Przydział zadań zespołu
+
+| Element sprintu | Owner | Recenzent |
+| --- | --- | --- |
+| S4-1 — API, kontrakt predykcji i obsługa pakietu modelu | Anton (`sanderJa`, s30253) | Arrow (`arrow501`, s29379) |
+| S4-2 — SQLite, repository, autoryzacja i logowanie JSON | Arrow (`arrow501`, s29379) | Anton (`sanderJa`, s30253) |
+| S4-3 — Kontener API, wolumen SQLite, pamięć i szkic ADR-3 | Arrow (`arrow501`, s29379) | Anton (`sanderJa`, s30253) |
+| S4-4 — Wspólny smoke test API, CI, odbiór i przekazanie do Sprintu 5 | Anton (`sanderJa`, s30253) | Arrow (`arrow501`, s29379) |
+
+Integrator sprintu: Anton (`sanderJa`, s30253). Kolejność scalania PR-ów:
+S4-1 → S4-2 → S4-3 → S4-4, czyli Anton → Arrow → Arrow → Anton.
+Aktualizacja referencyjna S4 jest osobnym fundamentem, scalanym przed implementacją.
+
+S4-1 obejmuje podstawowe ustawienia i działające API z repository `disabled`;
+kontrolę tokenu, logi JSON i SQL dodaje Arrow w S4-2. Kontrakt ustalony w S4-1
+obejmuje request/response, konfigurację, `X-API-Key`, dane zapisu i błędy repository.
+Pierwszy PR nie oznacza jeszcze pełnego odbioru zabezpieczonej usługi.
+
+Każdy autor przygotowuje testy i dokumentację swojego zakresu. Druga osoba wykonuje
+merytoryczne review. Anton odpowiada za niezależny odbiór końcowy, a właściciele
+komponentów poprawiają wykryte usterki. Pre-flight GCP i Docker Compose sprawdzają obie osoby.
+Podział celuje w porównywalny nakład; po pierwszych dwóch PR-ach zespół ocenia rzeczywistą pracę.
+
+Lokalne opisy zadań do publikacji:
+
+- S4-1: `github_issues/tasks/s4-1-api-inference.md`
+- S4-2: `github_issues/tasks/s4-2-persistence-security.md`
+- S4-3: `github_issues/tasks/s4-3-docker-runtime.md`
+- S4-4: `github_issues/tasks/s4-4-integration-smoke.md`
+
 ## Podział pracy w zespole
 
 Przykładowe obszary odpowiedzialności:
