@@ -51,11 +51,11 @@ Komendy odbioru S3-4 i rozróżnienie lokalnego CI od W&B online:
 ## Sprint 4 — lokalna konfiguracja API
 
 `python scripts/setup_api_env.py` przygotowuje `.env` i losowy klucz API.
-Zachowuje istniejące wartości i nie wypisuje sekretu.
+Zachowuje istniejący przenośny klucz, ujednolica zapis bez cudzysłowów
+i nie wypisuje sekretu. Błędne lub niejednoznaczne wpisy zgłasza przed zmianą klucza.
+[Konfiguracja i kontener API](../docker/README.md).
 
-## Future scaffold (Sprinty 4–6)
-
-> Scaffold for Sprints 4–6 — do not implement before these sprints.
+## Pozostałe prace integracyjne (S4-4–S6)
 
 | Skrypt | Sprint | Kontrakt |
 |---|---|---|

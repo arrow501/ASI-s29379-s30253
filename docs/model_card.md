@@ -3,6 +3,8 @@
 Stan: **model opublikowany jako `production`, wersja `v0`** (26.11.2026).
 Wybór opisuje zaakceptowany [ADR-2](adr/0002-wybor-modelu.md).
 [Potwierdzenie publikacji i pobrania](notes/results/sprint-3-production.json).
+W S4 ten sam pakiet jest wbudowany w obraz API; integralność oraz zgodność predykcji
+potwierdzono w [odbiorze kontenera](notes/results/sprint-4-container.md).
 
 ```text
 wnukdominika-polish-japanese-academy-of-information-tec/ASI-s29379-s30253/bank-marketing-model:production
@@ -88,6 +90,7 @@ kalibracji prawdopodobieństw ani jakości w podgrupach klientów.
 
 Dane są historyczne, zawierają braki i atrybuty finansowe. Nie mają identyfikatora
 klienta, więc nie zweryfikowano powtarzających się osób pomiędzy okresami. Model
-obsługuje technicznie nieznane kategorie, ale nie gwarantuje jakości dla nowych
-kategorii ani rozkładów. Zmiana progu, cech lub preprocessingu wymaga nowej oceny
+obsługuje technicznie nieznane kategorie; API ogranicza wejście do kategorii
+zdefiniowanych w [kontrakcie](../src/asi_project/api/README.md). Model nie gwarantuje
+jakości dla nowych kategorii ani rozkładów. Zmiana progu, cech lub preprocessingu wymaga nowej oceny
 oraz zgodnych metadanych paczki.

@@ -40,13 +40,13 @@ docker exec asi-s4-api python -c "import os, urllib.request; print(urllib.reques
 
 ## Odbiór
 
-Otwórz `http://localhost:8080/docs`, sprawdź `/healthz`, użyj **Authorize** z kluczem z lokalnego `.env`, a następnie wyślij `POST /predict` z przykładowym payloadem:
+Otwórz `http://localhost:8080/docs`, sprawdź `/healthz`, użyj **Authorize** z kluczem z lokalnego `.env`, a następnie wyślij `POST /predict` z przykładowym fikcyjnym payloadem:
 
 ```json
-{"age":40,"balance":483,"day":5,"campaign":1,"pdays":-1,"previous":0,"job":"technician","marital":"married","education":"tertiary","default":"no","housing":"yes","loan":"no","contact":"unknown","month":"may","poutcome":"unknown"}
+{"age":43,"balance":4321,"day":12,"campaign":2,"pdays":-1,"previous":0,"job":"technician","marital":"married","education":"tertiary","default":"no","housing":"yes","loan":"no","contact":"cellular","month":"may","poutcome":"unknown"}
 ```
 
-Oczekiwane: `prediction=no`, `probability_positive` około `0.03388418255`, pełny ref `v0`. Brak lub błędny klucz daje 401, a zła wartość wejściowa z poprawnym kluczem daje 422. Niepoprawnie zakodowane body może zwrócić 400. OpenAPI opisuje również 500 (błąd predykcji/serwera) i 503 (błąd zapisu).
+Oczekiwane: `prediction=yes`, `probability_positive` około `0.09612177100`, pełny ref `v0`. Brak lub błędny klucz daje 401, a zła wartość wejściowa z poprawnym kluczem daje 422. Niepoprawnie zakodowane body może zwrócić 400. OpenAPI opisuje również 500 (błąd predykcji/serwera) i 503 (błąd zapisu).
 
 ```text
 docker logs asi-s4-api

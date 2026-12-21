@@ -88,7 +88,7 @@ entity/project/artifact:vN
 ```
 
 Potwierdzenie pobrania zawiera też `requested_ref`. Jeśli podano konkretną wersję,
-np. `v0`, API odrzuci potwierdzenie z inną wersją w `artifact_ref`. Dla aliasów
+np. `v0`, pobieranie i API odrzucą wynik z inną wersją w `artifact_ref`. Dla aliasów
 takich jak `production` i `latest` API sprawdza zgodność nazwy artefaktu oraz
 podanego projektu i zespołu. Numer wersji odczytuje z `artifact_ref` bez łączenia
 z W&B. Potwierdzenie publikacji nie wymaga `requested_ref`.
@@ -122,7 +122,7 @@ Kolejność pierwszeństwa:
 | `MODEL_PACKAGE_PATH` | Wymagana, niepusta ścieżka lokalnego pakietu modelu |
 | `PERSISTENCE_MODE` | `disabled` albo `sql`; domyślnie `disabled` |
 | `DATABASE_URL` | Adres bazy wymagany dla konfiguracji `sql`; opcjonalny dla `disabled` |
-| `API_KEY` | Wymagany niepusty sekret w obu trybach persistence |
+| `API_KEY` | Wymagany przenośny token ASCII w obu trybach persistence; bez spacji i cudzysłowów |
 | `PORT` | Liczba całkowita od 1 do 65535; domyślnie 8000 |
 
 Pusty `DATABASE_URL=` oznacza brak wartości. Pusty `API_KEY` przerywa start.
@@ -374,7 +374,8 @@ repository.save_prediction(record)
 - `input_payload` — zwalidowane wejście przed normalizacją;
 - `prediction` — etykietę z poprawnej odpowiedzi modelu;
 - `probability_positive` — prawdopodobieństwo klasy pozytywnej;
-- `model_version` — konkretną wersję wczytanego modelu.
+- `model_version` — konkretną wersję wczytanego modelu;
+- `request_id` — identyfikator UUID przekazywany przez endpoint, opcjonalny dla bezpośrednich wywołań repository.
 
 Nie zapisujemy zamiast wejścia cech po imputacji, skalowaniu czy kodowaniu.
 Jawne `null`, `pdays=-1` i spacje w zwalidowanym tekście pozostają w payloadzie.
@@ -382,7 +383,9 @@ Rekord powstaje po sprawdzeniu poprawności wyniku modelu.
 
 `PredictionRepository` definiuje metodę `save_prediction` bez wartości zwrotnej.
 `DisabledPredictionRepository` implementuje ją bez zapisu, połączenia z bazą,
-plików i przechowywania rekordów w pamięci. Implementacja SQL nadaje UUID i czas UTC przy zapisie.
+plików i przechowywania rekordów w pamięci. Implementacja SQL używa przekazanego
+`request_id` jako `id` i zapisuje czas UTC. Dla bezpośredniego wywołania repository
+bez `request_id` generuje nowy UUID.
 
 Fabryka `create_repository` wybiera implementację podczas startu aplikacji.
 Obiekt jest przechowywany w `application.state.repository` i współdzielony
@@ -454,7 +457,8 @@ Sukces pojawia się po zakończeniu zapisu (commit w trybie `sql`). Błąd model
 (500) ma status `prediction_failed`, a błąd zapisu (503 lub nieoczekiwany 500)
 `persistence_failed`. Błędy mają severity `ERROR`. Żądania odrzucone przed
 predykcją (400, 401, 422) i healthcheck nie tworzą zdarzenia predykcji.
-Czas obejmuje predykcję i zapis; identyfikator służy do rozróżnienia zdarzeń.
+Czas obejmuje predykcję i zapis; w trybie SQL `request_id` odpowiada `predictions.id`
+po zatwierdzeniu transakcji.
 Log nie zawiera payloadu, nagłówków, sekretów ani treści wyjątków.
 Uvicorn może dodatkowo emitować własne access logi.
 
@@ -503,8 +507,9 @@ kolejny poprawny zapis i zamknięcie repository.
 
 CI sprawdza również instalację i współpracę bibliotek HTTP oraz SQLite w testach pre-flight.
 Testy nie wymagają W&B online, treningu AutoGluona ani produkcyjnego artefaktu.
-Testy jednostkowe nie zastępują późniejszego smoke testu rzeczywistego
-modelu w kontenerze z SQLite.
+Odbiór rzeczywistego modelu w kontenerze na Podman opisano w
+[raporcie S4-3](../../../docs/notes/results/sprint-4-container.md); wspólny smoke i odbiór
+Docker Engine należą do S4-4.
 
 ## Kolejne sprinty
 

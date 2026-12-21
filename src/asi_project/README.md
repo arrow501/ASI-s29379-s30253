@@ -37,7 +37,7 @@ bibliotek przyszłych sprintów. Pilnuje tego test w `tests/test_repo_hygiene.py
 Pakiet zawiera zapisany model oraz metadane potrzebne do jego
 wczytania i użycia bez ponownego treningu.
 
-Trening, pomiary, smoke test i przyszłe API korzystają ze wspólnych
+Trening, pomiary, smoke test i API korzystają ze wspólnych
 funkcji zapisu, wczytywania i predykcji z `model_package.py`.
 
 ### Struktura i tworzenie pakietu
@@ -242,7 +242,8 @@ Suma obejmuje względne ścieżki i zawartość wszystkich plików, w tym `metad
 i cały katalog `model/`. Potwierdzenie pozostaje poza pakietem, więc można przenieść
 go wraz z potwierdzeniem do innego katalogu bez zmiany sumy.
 
-Pobieranie weryfikuje sumę przed wczytaniem modelu i zapisuje ją w nowym potwierdzeniu.
+Pobieranie weryfikuje zgodność żądanej i konkretnej wersji oraz sumę przed wczytaniem
+modelu i zapisuje ją w nowym potwierdzeniu.
 API ponawia kontrolę przy starcie. Dla zatwierdzonego
 [`bank-marketing-model:v0` z S3](../../docs/notes/results/sprint-3-production.json)
 obowiązuje suma z raportu. Inne starsze artefakty bez sumy w W&B wymagają ponownej
@@ -274,7 +275,7 @@ CLI nie zastępują odbioru W&B `production`.
 
 ### Wspólna predykcja i odbiorcy pakietu
 
-Pomiary S3-2, lokalne sprawdzenie pakietu i przyszłe API korzystają z tej samej ścieżki:
+Pomiary S3-2, lokalne sprawdzenie pakietu i API korzystają z tej samej ścieżki:
 
 ```python
 from pathlib import Path
@@ -395,4 +396,5 @@ Szczegółowy [quickstart odbioru S3-4](../../docs/notes/sprint-3-smoke-test.md)
 świeży checkout i środowisko, wyniki kontroli, Actions secret oraz workflow online.
 API w S4 przyjmuje te same cechy bez targetu i używa tego samego loadera,
 normalizacji i progu. Wynik pozostaje parą `prediction` / `probability_positive`,
-w kolejności rekordów wejściowych. Utworzenie HTTP API jest osobnym etapem S4.
+w kolejności rekordów wejściowych. HTTP API zwraca dla jednego rekordu również
+`model_version`. [Kontrakt API](api/README.md) i [uruchomienie kontenera](../../docker/README.md).
