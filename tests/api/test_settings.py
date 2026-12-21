@@ -284,7 +284,7 @@ def test_invalid_launcher_configuration_prevents_server_start(monkeypatch, api_c
 
 
 @pytest.mark.parametrize("mode", ["sql", "disabled"])
-@pytest.mark.parametrize("key", [None, "", "  "])
+@pytest.mark.parametrize("key", [None, "", "  ", " leading", "trailing "])
 def test_key_required_before_startup(startup_package, monkeypatch, mode, key):
     package, loader = startup_package
     monkeypatch.delenv("API_KEY")

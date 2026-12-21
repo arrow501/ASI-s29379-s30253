@@ -59,6 +59,8 @@ class ApiSettings(BaseSettings):
     def require_api_key(cls, value: SecretStr) -> SecretStr:
         if not value.get_secret_value().strip():
             raise ValueError("API_KEY must not be blank.")
+        if value.get_secret_value() != value.get_secret_value().strip():
+            raise ValueError("API_KEY must not contain surrounding whitespace.")
         return value
 
     @field_validator("port", mode="before")

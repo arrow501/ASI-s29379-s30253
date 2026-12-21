@@ -15,6 +15,7 @@ class PredictionRecord:
     prediction: Literal["yes", "no"]
     probability_positive: float
     model_version: str
+    request_id: str | None = None
 
 
 class PersistenceError(RuntimeError):

@@ -18,6 +18,31 @@ _S3_PRODUCTION_REF = (
 _S3_PRODUCTION_SHA256 = "089a28947016594322108d190ee52ae11d94482a500b8628a7aa663db948f1d5"
 
 
+_VERSION_REF = re.compile(r"[^/:\s]+/[^/:\s]+/[^/:\s]+:v[0-9]+")
+_REQUESTED_REF = re.compile(r"((?:[^/:\s]+/){0,2}[^/:\s]+):([^/:\s]+)")
+
+
+def validate_requested_ref(requested_ref: object, artifact_ref: str) -> None:
+    """Porównuje żądaną wersję lub alias z wynikiem pobrania z W&B."""
+    validate_artifact_ref(artifact_ref)
+    match = _REQUESTED_REF.fullmatch(requested_ref) if isinstance(requested_ref, str) else None
+    if not match:
+        raise ValueError("Invalid requested_ref in model artifact receipt.")
+
+    requested_name, selector = match.groups()
+    resolved_name, version = artifact_ref.rsplit(":", 1)
+    # W&B pozwala pominąć nazwę zespołu lub zespołu i projektu.
+    if not f"/{resolved_name}".endswith(f"/{requested_name}"):
+        raise ValueError("requested_ref and artifact_ref identify different artifacts.")
+    if re.fullmatch(r"v[0-9]+", selector) and selector != version:
+        raise ValueError("requested_ref and artifact_ref identify different versions.")
+
+
+def validate_artifact_ref(artifact_ref):
+    if not isinstance(artifact_ref, str) or not _VERSION_REF.fullmatch(artifact_ref):
+        raise ValueError("artifact_ref must identify entity/project/artifact:vN.")
+
+
 def verify_package_checksum(package_dir, artifact_ref, metadata):
     """Sprawdza cały pakiet przed deserializacją modelu i zwraca potwierdzoną sumę."""
     pinned = _S3_PRODUCTION_SHA256 if artifact_ref == _S3_PRODUCTION_REF else None
@@ -126,6 +151,8 @@ def download_model_package(artifact_ref, package_dir, tracking):
         }
     )
     artifact = api.artifact(artifact_ref, type="model")
+    resolved_ref = _version_ref(artifact)
+    validate_requested_ref(artifact_ref, resolved_ref)
 
     package_dir.parent.mkdir(parents=True, exist_ok=True)
 
@@ -136,7 +163,6 @@ def download_model_package(artifact_ref, package_dir, tracking):
         staging = Path(temporary) / "package"
         artifact.download(root=str(staging))
 
-        resolved_ref = _version_ref(artifact)
         checksum = verify_package_checksum(staging, resolved_ref, artifact.metadata or {})
         _, metadata = load_model_package(staging)
 

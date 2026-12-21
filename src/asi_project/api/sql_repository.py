@@ -61,7 +61,7 @@ class SqlPredictionRepository(PredictionRepository):
             with self._sessions.begin() as session:
                 session.add(
                     Prediction(
-                        id=str(uuid4()),
+                        id=record.request_id or str(uuid4()),
                         created_at=datetime.now(UTC),
                         input_payload=record.input_payload,
                         prediction=record.prediction,

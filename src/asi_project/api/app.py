@@ -1,11 +1,11 @@
 """Aplikacja FastAPI z jednorazowym wczytaniem modelu, healthcheckiem i predykcją."""
 
 import json
-import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from secrets import compare_digest
 from time import perf_counter
+from uuid import uuid4
 
 import pandas as pd
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
@@ -23,27 +23,12 @@ from asi_project.api.repository import (
 )
 from asi_project.api.schemas import HealthResponse, PredictionRequest, PredictionResponse
 from asi_project.api.settings import ApiSettings
-from asi_project.model_artifacts import verify_package_checksum
+from asi_project.model_artifacts import (
+    validate_artifact_ref,
+    validate_requested_ref,
+    verify_package_checksum,
+)
 from asi_project.model_package import load_model_package, predict_model_package
-
-_VERSION_REF = re.compile(r"[^/:\s]+/[^/:\s]+/[^/:\s]+:v[0-9]+")
-_REQUESTED_REF = re.compile(r"((?:[^/:\s]+/){0,2}[^/:\s]+):([^/:\s]+)")
-
-
-def _validate_requested_ref(requested_ref: object, artifact_ref: str) -> None:
-    """Porównuje żądaną wersję lub alias z wynikiem pobrania z W&B."""
-    match = _REQUESTED_REF.fullmatch(requested_ref) if isinstance(requested_ref, str) else None
-    if not match:
-        raise ValueError("Invalid requested_ref in model artifact receipt.")
-
-    requested_name, selector = match.groups()
-    resolved_name, version = artifact_ref.rsplit(":", 1)
-    # W&B pozwala pominąć nazwę zespołu lub zespołu i projektu.
-    if not f"/{resolved_name}".endswith(f"/{requested_name}"):
-        raise ValueError("requested_ref and artifact_ref identify different artifacts.")
-    if re.fullmatch(r"v[0-9]+", selector) and selector != version:
-        raise ValueError("requested_ref and artifact_ref identify different versions.")
-
 
 _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
@@ -76,11 +61,10 @@ def _read_model_receipt(package_dir: Path) -> dict:
         raise ValueError("Model artifact receipt must be an object.")
 
     artifact_ref = receipt.get("artifact_ref")
-    if not isinstance(artifact_ref, str) or not _VERSION_REF.fullmatch(artifact_ref):
-        raise ValueError("artifact_ref must identify entity/project/artifact:vN.")
+    validate_artifact_ref(artifact_ref)
 
     if "requested_ref" in receipt:
-        _validate_requested_ref(receipt["requested_ref"], artifact_ref)
+        validate_requested_ref(receipt["requested_ref"], artifact_ref)
     verify_package_checksum(package_dir, artifact_ref, receipt)
     return receipt
 
@@ -170,6 +154,7 @@ def create_app(
     def predict(payload: PredictionRequest, request: Request) -> PredictionResponse:
         """Przewiduje jeden rekord przez wspólną obsługę pakietu i zapisany próg."""
         started = perf_counter()
+        request_id = str(uuid4())
         status, http_status = "prediction_failed", 500
         response = None
         try:
@@ -202,6 +187,7 @@ def create_app(
 
             record = PredictionRecord(
                 input_payload=payload.model_dump(),
+                request_id=request_id,
                 prediction=response.prediction,
                 probability_positive=response.probability_positive,
                 model_version=response.model_version,
@@ -224,6 +210,7 @@ def create_app(
         finally:
             log_prediction(
                 request.app.state.prediction_logger,
+                request_id=request_id,
                 started=started,
                 model_version=request.app.state.model_version,
                 persistence=request.app.state.persistence,

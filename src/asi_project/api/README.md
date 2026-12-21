@@ -20,6 +20,9 @@ Zaimplementowano:
 - odczyt konkretnej wersji z potwierdzenia artefaktu;
 - sprawdzenie sumy SHA-256 pakietu, Git SHA i fingerprintu danych przy starcie.
 
+Identyfikator `request_id` w logu odpowiada `predictions.id` w trybie SQL.
+Istniejące bazy wymagają jawnej migracji przy zmianie schematu (`create_all` nie aktualizuje tabel).
+
 Kolejne kroki obejmują:
 - kontener i końcowy smoke test.
 
@@ -151,7 +154,7 @@ nie konfigurujemy niezależnej, ręcznie wpisanej wersji.
 
 ## Uruchomienie
 
-Szablon znajduje się w `src/asi_project/api/.env.example`, a rzeczywisty `.env`
+Szablon znajduje się w `.env.example`, a rzeczywisty `.env`
 powinien znajdować się w katalogu repozytorium.
 
 W katalogu repozytorium uruchom:

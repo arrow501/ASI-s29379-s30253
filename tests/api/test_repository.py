@@ -524,6 +524,10 @@ def test_prediction_logs_http_outcomes(
     def verify_committed_before_log(logger, **event):
         if mode == "sql" and event["http_status"] == 200:
             assert len(rows(database)) == 1
+            with closing(sqlite3.connect(database)) as connection:
+                assert connection.execute("SELECT id FROM predictions").fetchone() == (
+                    event["request_id"],
+                )
         emit(logger, **event)
 
     monkeypatch.setattr(api_module, "log_prediction", verify_committed_before_log)
