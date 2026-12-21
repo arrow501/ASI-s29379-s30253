@@ -18,7 +18,7 @@ Zaimplementowano:
 - logi JSON predykcji na stdout;
 - wczytanie lokalnego pakietu modelu podczas startu aplikacji;
 - odczyt konkretnej wersji z potwierdzenia artefaktu;
-- sprawdzenie zgodności SHA i fingerprintu danych między potwierdzeniem a pakietem.
+- sprawdzenie sumy SHA-256 pakietu, Git SHA i fingerprintu danych przy starcie.
 
 Kolejne kroki obejmują:
 - kontener i końcowy smoke test.
@@ -72,12 +72,12 @@ katalog-modeli/
 Dla katalogu pakietu `production` aplikacja odczytuje potwierdzenie
 `production.wandb.json` z jego katalogu nadrzędnego.
 
-Potwierdzenie jest zapisywane przez istniejący mechanizm publikacji
-lub pobrania pakietu. Zawiera między innymi:
+Publikacja i pobranie pakietu zapisują w potwierdzeniu następujące pola.
 
-- `artifact_ref` — pełny identyfikator konkretnej wersji;
-- `git_sha` — SHA kodu treningowego;
-- `data_fingerprint` — fingerprint danych.
+- `artifact_ref` — pełny identyfikator konkretnej wersji
+- `package_sha256` — suma SHA-256 względnych ścieżek i zawartości wszystkich plików pakietu
+- `git_sha` — SHA kodu treningowego
+- `data_fingerprint` — fingerprint danych
 
 Przyjmowany identyfikator wersji ma postać:
 
@@ -85,16 +85,22 @@ Przyjmowany identyfikator wersji ma postać:
 entity/project/artifact:vN
 ```
 
-Alias `production` lub `latest` nie jest konkretną wersją.
+Potwierdzenie pobrania zawiera też `requested_ref`. Jeśli podano konkretną wersję,
+np. `v0`, API odrzuci potwierdzenie z inną wersją w `artifact_ref`. Dla aliasów
+takich jak `production` i `latest` API sprawdza zgodność nazwy artefaktu oraz
+podanego projektu i zespołu. Numer wersji odczytuje z `artifact_ref` bez łączenia
+z W&B. Potwierdzenie publikacji nie wymaga `requested_ref`.
 
-Przy starcie aplikacja sprawdza poprawność potwierdzenia oraz zgodność
-`git_sha` i `data_fingerprint` z metadanymi pakietu.
-Brak lub niezgodność wymaganych informacji przerywa start.
+Przed wczytaniem modelu API porównuje sumę plików pakietu z `package_sha256`.
+Zmiana choćby progu w `metadata.json` lub podmiana pliku modelu przerywa start,
+nawet jeśli oba modele wytrenowano na tych samych danych i kodzie.
+Po wczytaniu API porównuje też `git_sha` i `data_fingerprint` z metadanymi.
 
-Jest to kontrola zgodności provenance. Obecny format potwierdzenia nie zawiera
-sumy kontrolnej całego pakietu, więc zgodność tych pól nie dowodzi identyczności
-wszystkich plików. Należy zachować właściwe potwierdzenie razem z zaufanym,
-pobranym pakietem.
+Tylko dla konkretnego artefaktu `bank-marketing-model:v0` z
+[raportu S3](../../../docs/notes/results/sprint-3-production.json) API zna sumę
+z raportu i sprawdza ją również przy starszym potwierdzeniu bez `package_sha256`.
+Inne wersje wymagają potwierdzenia z sumą. Pakiet i potwierdzenie muszą pochodzić
+z zaufanego źródła, bo sama suma nie chroni przed celową podmianą obu naraz.
 
 ## Konfiguracja
 
@@ -472,6 +478,7 @@ Testy healthchecka obejmują:
 - odrzucenie brakującego lub błędnego potwierdzenia;
 - odrzucenie aliasu zamiast konkretnej wersji;
 - niezgodne SHA i fingerprint danych;
+- podmianę potwierdzeń między pakietami z różnymi progami oraz zmianę bajtu modelu;
 - błędy konfiguracji i wczytania modelu;
 - niezależny stan osobnych aplikacji;
 - wczytanie rzeczywiście zapisanego małego modelu sklearn.

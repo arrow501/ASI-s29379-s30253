@@ -9,19 +9,15 @@ from sklearn.pipeline import Pipeline
 
 import asi_project.api.app as api_module
 from asi_project.api.app import create_app
+from asi_project.model_package import save_model_package
 
 ARTIFACT_REF = "test-team/test-project/bank-marketing-model:v7"
 
 
 @pytest.fixture
-def model_package(tmp_path, monkeypatch):
+def model_package(make_api_package, monkeypatch):
     """Przygotowuje potwierdzenie i lekki loader bez treningu ani sieci."""
-    package_dir = tmp_path / "model-package"
-    package_dir.mkdir()
-    metadata = {"git_sha": "a" * 40, "data_fingerprint": "b" * 64}
-    receipt_path = tmp_path / "model-package.wandb.json"
-    receipt = {"artifact_ref": ARTIFACT_REF, **metadata}
-    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    package_dir, receipt_path, metadata = make_api_package(ARTIFACT_REF)
     model = Mock()
     model.fit.side_effect = AssertionError("Healthcheck must not train.")
     model.predict.side_effect = AssertionError("Healthcheck must not predict.")
@@ -134,21 +130,61 @@ def test_invalid_receipt_prevents_startup(model_package, contents):
     ],
 )
 def test_aliases_and_malformed_versions_prevent_startup(model_package, artifact_ref):
-    package_dir, receipt_path, metadata, _, loader = model_package
-    receipt_path.write_text(
-        json.dumps({"artifact_ref": artifact_ref, **metadata}), encoding="utf-8"
-    )
+    package_dir, receipt_path, _, _, loader = model_package
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt["artifact_ref"] = artifact_ref
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
     with pytest.raises(ValueError, match="artifact_ref"):
         with TestClient(create_app(package_dir, persistence_mode="disabled")):
             pytest.fail("Application must not start without a concrete version.")
     loader.assert_not_called()
 
 
-@pytest.mark.parametrize("field", ["git_sha", "data_fingerprint"])
+@pytest.mark.parametrize(
+    "requested_ref",
+    [
+        ARTIFACT_REF,
+        ARTIFACT_REF.replace(":v7", ":production"),
+        "test-project/bank-marketing-model:latest",
+        "bank-marketing-model:v7",
+    ],
+)
+def test_download_receipt_uses_resolved_version(model_package, requested_ref):
+    package_dir, receipt_path, _, _, _ = model_package
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt["requested_ref"] = requested_ref
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
+        assert client.get("/healthz").json()["model_version"] == ARTIFACT_REF
+
+
+@pytest.mark.parametrize(
+    "requested_ref",
+    [
+        ARTIFACT_REF.replace(":v7", ":v0"),
+        "bank-marketing-model:v99",
+        "other-team/test-project/bank-marketing-model:v7",
+        "model:production",
+        "bank-marketing-model:v7 ",
+        None,
+    ],
+)
+def test_inconsistent_download_receipt_prevents_loading(model_package, requested_ref):
+    package_dir, receipt_path, _, _, loader = model_package
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt["requested_ref"] = requested_ref
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    with pytest.raises(ValueError, match="requested_ref"):
+        with TestClient(create_app(package_dir, persistence_mode="disabled")):
+            pytest.fail("Application must not start with an inconsistent download receipt.")
+    loader.assert_not_called()
+
+
+@pytest.mark.parametrize("field", ["git_sha", "data_fingerprint", "package_sha256"])
 @pytest.mark.parametrize("mismatch", ["missing", "different"])
 def test_receipt_must_match_package_provenance(model_package, field, mismatch):
-    package_dir, receipt_path, metadata, _, _ = model_package
-    receipt = {"artifact_ref": ARTIFACT_REF, **metadata}
+    package_dir, receipt_path, _, _, _ = model_package
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     if mismatch == "missing":
         del receipt[field]
     else:
@@ -159,6 +195,38 @@ def test_receipt_must_match_package_provenance(model_package, field, mismatch):
             pytest.fail("Application must not start with mismatched provenance.")
 
 
+def test_swapped_receipt_with_same_code_and_data_prevents_loading(
+    fitted_package, write_receipt, monkeypatch, tmp_path
+):
+    model, metadata, _, package_dir = fitted_package
+    save_model_package(model, metadata, package_dir)
+    other = save_model_package(model, {**metadata, "decision_threshold": 0.1}, tmp_path / "other")
+    receipt = write_receipt(package_dir, ARTIFACT_REF)
+    other_receipt = write_receipt(other, "test-team/test-project/bank-marketing-model:v8")
+    receipt.write_bytes(other_receipt.read_bytes())
+
+    loader = Mock()
+    monkeypatch.setattr(api_module, "load_model_package", loader)
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        with TestClient(create_app(package_dir, persistence_mode="disabled")):
+            pytest.fail("Application must not start with another package's receipt.")
+    loader.assert_not_called()
+
+
+def test_changed_model_bytes_prevent_loading(saved_package, write_receipt, monkeypatch):
+    package_dir, _ = saved_package
+    write_receipt(package_dir, ARTIFACT_REF)
+    model_path = package_dir / "model" / "pipeline.pkl"
+    content = model_path.read_bytes()
+    model_path.write_bytes(bytes([content[0] ^ 1]) + content[1:])
+    loader = Mock()
+    monkeypatch.setattr(api_module, "load_model_package", loader)
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        with TestClient(create_app(package_dir, persistence_mode="disabled")):
+            pytest.fail("Application must not load a changed model.")
+    loader.assert_not_called()
+
+
 def test_loader_failure_prevents_startup(model_package):
     package_dir, _, _, _, loader = model_package
     loader.side_effect = ValueError("Invalid model package.")
@@ -167,17 +235,15 @@ def test_loader_failure_prevents_startup(model_package):
             pytest.fail("Application must not start without a valid model.")
 
 
-def test_separate_applications_do_not_share_model_state(model_package):
-    package_dir, receipt_path, metadata, model, loader = model_package
+def test_separate_applications_do_not_share_model_state(model_package, write_receipt):
+    package_dir, _, metadata, model, loader = model_package
     first = create_app(package_dir, persistence_mode="disabled")
     second = create_app(package_dir, persistence_mode="disabled")
     other_model = Mock()
     loader.side_effect = [(model, metadata), (other_model, metadata)]
     with TestClient(first) as first_client:
         other_ref = "test-team/test-project/bank-marketing-model:v8"
-        receipt_path.write_text(
-            json.dumps({"artifact_ref": other_ref, **metadata}), encoding="utf-8"
-        )
+        write_receipt(package_dir, other_ref)
         with TestClient(second) as second_client:
             assert first_client.get("/healthz").json()["model_version"] == ARTIFACT_REF
             assert second_client.get("/healthz").json()["model_version"] == other_ref
@@ -186,20 +252,9 @@ def test_separate_applications_do_not_share_model_state(model_package):
     assert loader.call_count == 2
 
 
-def test_real_saved_package_loads_without_training(saved_package, monkeypatch):
+def test_real_saved_package_loads_without_training(saved_package, write_receipt, monkeypatch):
     package_dir, _ = saved_package
-    metadata = json.loads((package_dir / "metadata.json").read_text(encoding="utf-8"))
-    receipt_path = package_dir.parent / f"{package_dir.name}.wandb.json"
-    receipt_path.write_text(
-        json.dumps(
-            {
-                "artifact_ref": ARTIFACT_REF,
-                "git_sha": metadata["git_sha"],
-                "data_fingerprint": metadata["data_fingerprint"],
-            }
-        ),
-        encoding="utf-8",
-    )
+    write_receipt(package_dir, ARTIFACT_REF)
     fit = Mock(side_effect=AssertionError("Startup must not train."))
     monkeypatch.setattr(Pipeline, "fit", fit)
     with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:

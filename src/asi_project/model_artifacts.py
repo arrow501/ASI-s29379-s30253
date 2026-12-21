@@ -1,11 +1,34 @@
 """Publikacja i pobieranie wersjonowanych pakietów modeli przez W&B Artifacts."""
 
+import re
 import tempfile
 from pathlib import Path
 
 from asi_project.model_package import load_model_package
 from asi_project.pipelines.experiments.artifacts import write_json
+from asi_project.provenance import artifact_inventory
 from asi_project.tracking import tracking_settings
+
+# Wersja z S3 powstała przed dodaniem sumy do potwierdzeń W&B.
+# Źródło obu wartości: docs/notes/results/sprint-3-production.json.
+_S3_PRODUCTION_REF = (
+    "wnukdominika-polish-japanese-academy-of-information-tec/"
+    "ASI-s29379-s30253/bank-marketing-model:v0"
+)
+_S3_PRODUCTION_SHA256 = "089a28947016594322108d190ee52ae11d94482a500b8628a7aa663db948f1d5"
+
+
+def verify_package_checksum(package_dir, artifact_ref, metadata):
+    """Sprawdza cały pakiet przed deserializacją modelu i zwraca potwierdzoną sumę."""
+    pinned = _S3_PRODUCTION_SHA256 if artifact_ref == _S3_PRODUCTION_REF else None
+    expected = metadata.get("package_sha256", pinned)
+    if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("Missing or invalid package_sha256 for model artifact.")
+    if pinned is not None and expected != pinned:
+        raise ValueError("Model package checksum conflicts with the S3 production report.")
+    if artifact_inventory(package_dir)["sha256"] != expected:
+        raise ValueError("Model package checksum mismatch.")
+    return expected
 
 
 def _online_settings(tracking):
@@ -35,6 +58,7 @@ def publish_model_package(
     """Publikuje sprawdzony pakiet i zapisuje konkretną wersję artefaktu."""
     settings = _online_settings(tracking)
     package_dir = Path(package_dir).resolve()
+    checksum = artifact_inventory(package_dir)["sha256"]
     _, metadata = load_model_package(package_dir)
 
     if not isinstance(production, bool):
@@ -42,20 +66,12 @@ def publish_model_package(
 
     import wandb
 
-    artifact = wandb.Artifact(
-        artifact_name,
-        type="model",
-        metadata={
-            key: metadata[key]
-            for key in (
-                "model_kind",
-                "dataset_id",
-                "git_sha",
-                "data_fingerprint",
-                "decision_threshold",
-            )
-        },
-    )
+    artifact_metadata = {
+        key: metadata[key]
+        for key in ("model_kind", "dataset_id", "git_sha", "data_fingerprint", "decision_threshold")
+    }
+    artifact_metadata["package_sha256"] = checksum
+    artifact = wandb.Artifact(artifact_name, type="model", metadata=artifact_metadata)
     artifact.add_dir(str(package_dir))
 
     aliases = ["latest", "production"] if production else ["latest"]
@@ -80,6 +96,7 @@ def publish_model_package(
         receipt = {
             "artifact_ref": _version_ref(uploaded),
             "aliases": aliases,
+            "package_sha256": checksum,
             "git_sha": metadata["git_sha"],
             "data_fingerprint": metadata["data_fingerprint"],
         }
@@ -119,11 +136,14 @@ def download_model_package(artifact_ref, package_dir, tracking):
         staging = Path(temporary) / "package"
         artifact.download(root=str(staging))
 
+        resolved_ref = _version_ref(artifact)
+        checksum = verify_package_checksum(staging, resolved_ref, artifact.metadata or {})
         _, metadata = load_model_package(staging)
 
         receipt = {
             "requested_ref": artifact_ref,
-            "artifact_ref": _version_ref(artifact),
+            "artifact_ref": resolved_ref,
+            "package_sha256": checksum,
             "git_sha": metadata["git_sha"],
             "data_fingerprint": metadata["data_fingerprint"],
         }
