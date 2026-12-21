@@ -21,7 +21,7 @@ Wbudowujemy `bank-marketing-model:v0` wraz z potwierdzeniem. Build i start spraw
 | Wielkość | Wartość | Źródło |
 | --- | ---: | --- |
 | Rozmiar pakietu | 6406 B | [Raport S3](../notes/results/sprint-3-production.json) |
-| Największa próbka pamięci SQL | 140,4 MB | [Odbiór S4-3](../notes/results/sprint-4-container.md) |
+| Największa próbka pamięci SQL | 141,8 MB | [Odbiór S4-3](../notes/results/sprint-4-container.md) |
 | Sprawdzony limit | 512 MiB | Odbiór S4-3 |
 
 ## Odrzucone alternatywy

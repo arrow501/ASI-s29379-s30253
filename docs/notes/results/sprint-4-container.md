@@ -50,3 +50,19 @@ Obraz po korekcie OpenAPI (`af2ac48`, ID `e0987b0ca792328dc3bb7be29423ad1cf51589
 - Pięć poprawnych predykcji, pięć rekordów i pięć zdarzeń JSON; błędne żądania nie tworzyły zapisów. Klucz przekazywany w nagłówku nie pojawił się w logach.
 
 Sprawdzenie wykonano na rzeczywistym połączeniu HTTP z kontenerem, nie przez TestClient. Odbiór Docker Engine nadal należy do integracji.
+
+## Końcowy przebieg przed review
+
+Czysty checkout `ba78fcf90defb9e091994f74aced9060896cea79`, ponowna instalacja pakietu projektu,
+pobranie produkcyjnego `v0`, idempotentny setup klucza oraz `podman build --no-cache`.
+Obraz `localhost/asi-api:s4-final` / `localhost/asi-api:s4`, ID
+`7d821c8e75c1bb00e8882c27fb9f41c84816b8678f95a9b19263487f923f4b2c`.
+
+- Pytest: 888 passed, 1 opcjonalny test pominięty; dodatkowo test pakietu AutoGluona uruchomiony jawnie i zaliczony (1 passed).
+- Pre-commit, ścisły DoD S1, wersje środowiska, pip check, oba pipeline’y Kedro, smoke lokalnego pakietu i notebook baseline z walidacją metryk: OK.
+- Rzeczywisty Uvicorn na hoście oraz kontener z `v0`: `sql` i `disabled`, właściwa predykcja, 401/422, zgodność rekordu i logu, brak zapisu w `disabled`.
+- Powtórzono pełny test HTTP i DNS, 96 równoległych predykcji, 37 błędnych żądań, wymuszony 503, odzyskanie zapisu oraz 98 rekordów po odtworzeniu kontenera.
+- Użycie pamięci po obciążeniu: 141,8 MB / 536,9 MB (limit 512 MiB), po odtworzeniu 138 MB. Brak OOM i nieplanowanych restartów.
+- Obraz uruchomiony jako UID 10001, pip check OK, bez zbędnych zależności, `.env`, bazy SQLite i sekretów API/W&B w konfiguracji obrazu.
+
+Weryfikacja komponentu na aktualnym kodzie zakończona. Odbiór Docker Engine, wspólny smoke i CI po scaleniu pozostają w S4-4.
