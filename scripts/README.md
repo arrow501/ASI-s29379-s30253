@@ -48,17 +48,43 @@ opisują środowisko, separatory, wersje artefaktów i lokalizację potwierdzeń
 Komendy odbioru S3-4 i rozróżnienie lokalnego CI od W&B online:
 [smoke test produkcyjnego modelu](../docs/notes/sprint-3-smoke-test.md).
 
-## Sprint 4 — lokalna konfiguracja API
+## Sprint 4 — konfiguracja i smoke API
 
 `python scripts/setup_api_env.py` przygotowuje `.env` i losowy klucz API.
 Zachowuje istniejący przenośny klucz, ujednolica zapis bez cudzysłowów
 i nie wypisuje sekretu. Błędne lub niejednoznaczne wpisy zgłasza przed zmianą klucza.
 [Konfiguracja i kontener API](../docker/README.md).
 
-## Pozostałe prace integracyjne (S4-4–S6)
+`smoke_api.py` sprawdza uruchomioną usługę przez HTTP. Weryfikuje schemat
+`/healthz` i `/predict`, tryb persistence, konkretną wersję modelu,
+statusy 401/422 oraz zgodność zapisu z odpowiedzią.
 
-| Skrypt | Sprint | Kontrakt |
-|---|---|---|
-| wspólny smoke API | S4 → S6 | `/healthz` → tryb persistence → `/predict` z tokenem → kontrakt odpowiedzi → w trybie `sql` zapisany rekord, w trybie `disabled` brak wymogu zapisu; ten sam skrypt na kontenerze, na compose i na Cloud Run |
+| Parametr | Znaczenie |
+|---|---|
+| `--base-url` | Adres usługi, domyślnie `http://127.0.0.1:8080` |
+| `--persistence` | Oczekiwany tryb `sql` (domyślny) lub `disabled` |
+| `--expected-ref` | Wymagana konkretna wersja artefaktu W&B |
+| `--sqlite-path` | Ścieżka pliku SQLite, wymagana dla `sql` |
+| `--container` | Nazwa kontenera Docker, jeśli baza znajduje się w kontenerze |
+| `--env-file` | Ścieżka pliku konfiguracji, domyślnie `.env`; `API_KEY` w środowisku ma pierwszeństwo |
+| `--timeout` | Limit czasu żądania HTTP i odczytu bazy w sekundach, domyślnie 10 |
+
+Skrypt wypisuje raport JSON i zwraca kod 0 po pomyślnej kontroli. Błąd HTTP,
+wersji lub zapisu powoduje kod 1. W trybie `disabled` kontrola bazy jest pomijana,
+a w trybie `sql` odczyt SQLite odbywa się bez zapisu.
+Uruchamiaj go na dedykowanej bazie testowej bez równoległych predykcji.
+
+```text
+python scripts/smoke_api.py --help
+python -m pytest -q tests/test_smoke_api.py
+```
+
+[Komendy smoke kontenera](../docker/README.md#odbiór) ·
+[Wyniki S4-4](../docs/notes/results/sprint-4-smoke.md).
+
+## Kolejne sprinty (S5–S6)
+
+W S5 rozszerzamy wspólny smoke o odczyt PostgreSQL. Adres API i tryb persistence
+pozostają parametrami tego samego skryptu.
 
 Skrypt wdrożenia (`deploy.sh`, Sprint 6) znajdzie się w katalogu `deploy/`.

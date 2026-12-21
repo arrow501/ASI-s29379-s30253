@@ -11,8 +11,12 @@ małego pakietu sklearn i tymczasowych baz SQLite. Nie wymagają konta W&B ani p
 
 ```text
 python -m pytest -q tests/api
+python -m pytest -q tests/test_smoke_api.py
 ```
 
 Rzeczywiste uruchomienie kontenera z modelem `v0` opisują
 [instrukcja](../../docker/README.md) i [raport S4-3](../../docs/notes/results/sprint-4-container.md).
-Wspólny smoke test HTTP i niezależny odbiór Docker Engine pozostają w S4-4.
+Testy wspólnego smoke sprawdzają kontrakt HTTP, niezgodną wersję lub tryb,
+niepoprawny zapis i rzeczywisty zapis do tymczasowej SQLite. Nie wymagają Dockera.
+Przebieg na prawdziwym kontenerze wykonuje się według [instrukcji odbioru](../../docker/README.md#odbiór).
+Wyniki integracji zapisujemy w [raporcie S4-4](../../docs/notes/results/sprint-4-smoke.md).

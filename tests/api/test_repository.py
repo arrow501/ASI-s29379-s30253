@@ -539,11 +539,7 @@ def test_prediction_logs_http_outcomes(
 
     def verify_committed_before_log(logger, **event):
         if mode == "sql" and event["http_status"] == 200:
-            assert len(rows(database)) == 1
-            with closing(sqlite3.connect(database)) as connection:
-                assert connection.execute("SELECT id FROM predictions").fetchone() == (
-                    event["request_id"],
-                )
+            assert [row[0] for row in rows(database)] == [event["request_id"]]
         emit(logger, **event)
 
     monkeypatch.setattr(api_module, "log_prediction", verify_committed_before_log)
@@ -569,8 +565,6 @@ def test_prediction_logs_http_outcomes(
             with closing(sqlite3.connect(database)) as connection, connection:
                 connection.execute("DROP TRIGGER reject_prediction")
         assert client.post("/predict", headers=headers, json=request_data).status_code == 200
-        if mode == "sql":
-            assert len(rows(database)) == 1
     output = capsys.readouterr().out
     events = [json.loads(line) for line in output.splitlines()]
     expected = [(500, "prediction_failed")]
@@ -578,6 +572,8 @@ def test_prediction_logs_http_outcomes(
         expected.append((503, "persistence_failed"))
     expected.append((200, "success"))
     assert [(event["http_status"], event["status"]) for event in events] == expected
+    if mode == "sql":
+        assert [row[0] for row in rows(database)] == [events[-1]["request_id"]]
     assert len({event["request_id"] for event in events}) == len(events)
     for event in events:
         assert UUID(event["request_id"]).version == 4

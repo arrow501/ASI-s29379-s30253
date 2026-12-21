@@ -7,8 +7,10 @@ i wdrożenie w Google Cloud.
 
 Zaimplementowane są przygotowanie danych, pipeline Kedro, eksperymenty i pakowanie
 modelu (S1–S3) oraz API z autoryzacją, SQLite i kontenerem (S4).
-Komponent kontenerowy zweryfikowano lokalnie na Podman; niezależny odbiór Docker Engine
-i wspólny smoke test kończą integrację S4. UI, Compose i wdrożenie pozostają w S5–S6.
+Komponent kontenerowy sprawdzono na Podmanie i Docker Desktop. W S4-4 dodano wspólny
+smoke test API z kontrolą rzeczywistego zapisu do SQLite. Wyniki i stan odbioru
+integracyjnego zapisujemy w [raporcie S4-4](docs/notes/results/sprint-4-smoke.md).
+UI, Compose i wdrożenie pozostają w S5–S6.
 [Uruchomienie API w kontenerze](docker/README.md) · [Raport odbioru S4-3](docs/notes/results/sprint-4-container.md).
 
 <!-- KARTA-PROJEKTU:START -->
@@ -202,6 +204,33 @@ Notebooki 01 i 02 pozostają w swoim oryginalnym formacie.
 Instrukcje przejęcia przez marimo-pair i opis matematyki:
 [Visual exploration](docs/notes/visual-exploration.md).
 
+## Quickstart API (Sprint 4)
+
+Po przygotowaniu środowiska `asi-ml` uruchom Docker Desktop lub Docker Engine.
+Zatwierdzony model `bank-marketing-model:v0` pobieramy przed buildem na hoście,
+a gotowy obraz API działa bez W&B i bez treningu. Pełne dane bankowe nie są
+potrzebne do uruchomienia usługi.
+
+1. Pobierz pakiet, przygotuj lokalny `.env` i zbuduj obraz według
+   [instrukcji Docker](docker/README.md#przygotowanie-i-build).
+2. Uruchom kontener z wolumenem SQLite na porcie 8080 według
+   [instrukcji uruchomienia](docker/README.md#uruchomienie).
+3. W PowerShell uruchom wspólny smoke test (z katalogu głównego repozytorium).
+
+```powershell
+$release = Get-Content docs/notes/results/sprint-3-production.json -Raw | ConvertFrom-Json
+python scripts/smoke_api.py --base-url http://127.0.0.1:8080 --persistence sql --expected-ref $release.artifact_ref --container asi-s4-api --sqlite-path /var/lib/asi/predictions.sqlite
+```
+
+Wynik JSON zawiera wersję modelu, predykcję, wyniki kontroli autoryzacji i walidacji,
+identyfikator nowego rekordu oraz liczby rekordów przed i po zapisie.
+Oczekiwany wynik to `http_checks=passed` i `database_check=passed`.
+API udostępnia też interaktywną dokumentację pod [localhost:8080/docs](http://localhost:8080/docs).
+
+Tryb bez zapisu, ponowienie kontenera z tym samym wolumenem oraz kontrolę pamięci
+opisano w [odbiorze kontenera](docker/README.md#odbiór). Testy smoke działają również
+w zwykłym pytest na lekkim modelu i tymczasowej bazie.
+
 ## Gałęzie, Pull Requesty i review
 
 - Gałąź `main` jest chroniona. Każda zmiana trafia przez gałąź i Pull Request.
@@ -287,7 +316,7 @@ kontraktów. Bazowe moduły S1 zachowują niezależność od Kedro, W&B i AutoGl
 | `src/asi_project/` (`config`, `data`, `model`, `metrics`, `download`) | S1 | kontrakt danych, trzy typy przetwarzania, baseline, metryki |
 | `notebooks/` | S1 | EDA i baseline |
 | `data/01_raw/` | S1 | pełne dane (poza gitem) i próbka CI |
-| `scripts/` | S1, rozszerzany w S3–S6 | dane, środowisko, pakowanie, smoke modelu i setup API; wspólny smoke API w S4-4 |
+| `scripts/` | S1, rozszerzany w S3–S6 | dane, środowisko, pakowanie, smoke modelu, setup i wspólny smoke API |
 | `tests/` | S1–S4 | testy kontraktów, nodów, eksperymentów, pakietów i API |
 | `.github/workflows/ci.yml` | S1 → S6 | CI rośnie razem z systemem |
 | `conf/` (`base`, `local`, `ci`) | S2 | konfiguracja Kedro |
