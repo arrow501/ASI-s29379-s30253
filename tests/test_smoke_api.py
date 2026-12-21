@@ -321,3 +321,37 @@ def test_api_key_environment_overrides_file(command, monkeypatch, tmp_path):
     assert command.read_api_key(env_file) == "local-file-key"
     monkeypatch.setenv("API_KEY", API_KEY)
     assert command.read_api_key(env_file) == API_KEY
+
+
+def test_sqlite_reader_supports_podman_only_host(command, monkeypatch):
+    """Na hoście bez Dockera smoke powinien odczytać bazę kontenera Podman."""
+    import shutil
+
+    def which(executable):
+        return "/usr/bin/podman" if executable == "podman" else None
+
+    def run(args, **kwargs):
+        if args[0] == "docker":
+            raise FileNotFoundError("docker")
+        assert args[0] in {"podman", "/usr/bin/podman"}
+        assert args[1:4] == ["exec", "api", "python"]
+        return subprocess.CompletedProcess(args, 0, stdout="{}")
+
+    monkeypatch.setattr(shutil, "which", which)
+    monkeypatch.setattr(command.subprocess, "run", run)
+    assert command.read_sqlite_predictions("/var/lib/asi/predictions.sqlite", container="api") == {}
+
+
+def test_smoke_rejects_incorrect_production_prediction(command, responses, repo_root):
+    """Odpowiedź o poprawnym schemacie może nie zgadzać się z modelem v0."""
+    release = json.loads(
+        (repo_root / "docs/notes/results/sprint-3-production.json").read_text(encoding="utf-8")
+    )
+    ref = release["artifact_ref"]
+    responses[0] = httpx.Response(200, json={**HEALTH, "model_version": ref})
+    # Dla SMOKE_PAYLOAD model v0 zwraca yes, około 0.09612177100 (docker/README.md).
+    responses[1] = httpx.Response(
+        200, json={"prediction": "no", "probability_positive": 0.0, "model_version": ref}
+    )
+    with response_client(responses, []) as client, pytest.raises(ValueError):
+        command.run_smoke(client, api_key=API_KEY, expected_ref=ref, persistence="disabled")
