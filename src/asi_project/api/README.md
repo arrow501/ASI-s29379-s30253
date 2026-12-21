@@ -164,7 +164,7 @@ python scripts/setup_api_env.py
 
 Skrypt tworzy `.env` z szablonu, jeśli go brakuje, i generuje losowy `API_KEY`,
 jeżeli pole jest puste lub nieobecne. Zachowuje pozostałe ustawienia i istniejący
-klucz. Zmienne środowiskowe mają pierwszeństwo. Aby zmienić lokalny klucz,
+klucz. Ujednolica zapis istniejącego przenośnego klucza do `API_KEY=wartość` bez cudzysłowów. Klucz może zawierać litery i cyfry ASCII oraz znaki `._~+/-` i końcowe `=`. Zmienne środowiskowe mają pierwszeństwo przy uruchomieniu lokalnym; kontener z `--env-file` korzysta z wartości w pliku. Aby zmienić lokalny klucz,
 wyczyść jego wartość w `.env`, uruchom skrypt ponownie i zrestartuj usługę.
 
 W `.env` ustaw rzeczywisty katalog wcześniej pobranego pakietu i wybrany port.

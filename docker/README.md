@@ -4,15 +4,16 @@ Obraz zawiera zatwierdzony model `bank-marketing-model:v0`, Python 3.11 i zależ
 
 ## Przygotowanie i build
 
-W katalogu repozytorium, w środowisku `asi-ml`, ustaw `WANDB_MODE=online` (`export WANDB_MODE=online` w Bash lub `$env:WANDB_MODE = "online"` w PowerShell) i pobierz pakiet, jeśli nie został już pobrany:
+W katalogu repozytorium, w środowisku `asi-ml` przygotowanym według [README](../README.md), ustaw `WANDB_MODE=online` (`export WANDB_MODE=online` w Bash lub `$env:WANDB_MODE = "online"` w PowerShell) i pobierz pakiet, jeśli nie został już pobrany:
 
 ```text
+python -m pip install --no-deps -e .
 python scripts/manage_model_package.py download --artifact wnukdominika-polish-japanese-academy-of-information-tec/ASI-s29379-s30253/bank-marketing-model:v0 --output data/06_models/production
 python scripts/setup_api_env.py
 docker build -f docker/api.Dockerfile -t asi-api:s4 .
 ```
 
-Pobieranie wymaga `WANDB_MODE=online` oraz dostępu W&B na hoście. Potwierdzenie `data/06_models/production.wandb.json` musi znajdować się obok pakietu. Build sprawdza jego sumę i konkretną wersję. `.env` powinien zawierać tylko konfigurację API z `.env.example`. Poświadczenia W&B pozostają w środowisku hosta. Na Fedorze można zastąpić `docker` przez `podman`.
+Pobieranie wymaga `WANDB_MODE=online` oraz dostępu W&B na hoście. Potwierdzenie `data/06_models/production.wandb.json` musi znajdować się obok pakietu. Build sprawdza jego sumę i konkretną wersję. `.env` powinien zawierać tylko konfigurację API z `.env.example`. Poświadczenia W&B pozostają w środowisku hosta. Skrypt zapisuje klucz bez cudzysłowów, komentarzy i spacji; dla kontenera podawaj klucz z pliku `.env` (zmienna w powłoce nie zastępuje wartości `--env-file`, chyba że przekażesz ją jawnie przez `-e API_KEY`). Na Fedorze można zastąpić `docker` przez `podman`.
 
 ## Uruchomienie
 

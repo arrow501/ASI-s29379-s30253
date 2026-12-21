@@ -284,7 +284,21 @@ def test_invalid_launcher_configuration_prevents_server_start(monkeypatch, api_c
 
 
 @pytest.mark.parametrize("mode", ["sql", "disabled"])
-@pytest.mark.parametrize("key", [None, "", "  ", " leading", "trailing "])
+@pytest.mark.parametrize(
+    "key",
+    [
+        None,
+        "",
+        "  ",
+        " leading",
+        "trailing ",
+        "two words",
+        'quoted"',
+        "żółw",
+        "line\nbreak",
+        "${SECRET}",
+    ],
+)
 def test_key_required_before_startup(startup_package, monkeypatch, mode, key):
     package, loader = startup_package
     monkeypatch.delenv("API_KEY")
@@ -298,3 +312,17 @@ def test_key_required_before_startup(startup_package, monkeypatch, mode, key):
         pytest.fail("Missing key must prevent startup")
     loader.assert_not_called()
     assert not Path("db.sqlite").exists()
+
+
+@pytest.mark.parametrize("token", ["token-123", "abc.DEF_123~+/=="])
+def test_portable_key_matches_dotenv_and_environment(tmp_path, monkeypatch, token):
+    monkeypatch.delenv("API_KEY")
+    path = tmp_path / ".env"
+    path.write_text(f"API_KEY={token}\n", encoding="utf-8")
+    settings = ApiSettings(MODEL_PACKAGE_PATH="package", _env_file=path)
+    assert settings.api_key.get_secret_value() == token
+    monkeypatch.setenv("API_KEY", token)
+    assert (
+        ApiSettings(MODEL_PACKAGE_PATH="package", _env_file=path).api_key.get_secret_value()
+        == token
+    )
