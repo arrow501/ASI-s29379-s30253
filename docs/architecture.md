@@ -2,7 +2,8 @@
 
 Aktualny system obejmuje przygotowanie danych, trening i eksperymenty, wersjonowanie
 modelu oraz usługę API działającą w kontenerze z opcjonalnym zapisem predykcji do SQLite.
-Odbiór integracyjny S4 pozostaje w S4-4. UI, Compose i wdrożenie w chmurze należą do S5–S6.
+W S4-4 dodano wspólny smoke test API z kontrolą zawartości SQLite.
+UI, Compose i wdrożenie w chmurze należą do S5–S6.
 
 ## Przepływ danych, modelu i predykcji
 
@@ -49,6 +50,9 @@ flowchart TB
     CLIENT --> PRED
     HEALTH --> CLIENT
     RESPONSE --> CLIENT
+    SMOKE["scripts/smoke_api.py — host<br/>HTTP i oczekiwana wersja modelu"] -.-> HEALTH
+    SMOKE -.-> PRED
+    SMOKE -.->|"sql: odczyt przez docker exec"| VOLUME
 ```
 <!-- DIAGRAM-V0:END -->
 
@@ -89,14 +93,21 @@ wewnętrznego. Wymiana modelu oznacza ponowny build i tag obrazu. Opcjonalnie mo
 wskazać inny zweryfikowany pakiet przez `MODEL_PACKAGE_PATH`.
 
 Szczegóły: [kontrakt HTTP i persistence](../src/asi_project/api/README.md),
-[uruchomienie kontenera](../docker/README.md), [ADR-3 — propozycja](adr/0003-model-delivery.md),
+[uruchomienie kontenera](../docker/README.md), [ADR-3 — decyzja S4](adr/0003-model-delivery.md),
 [wyniki odbioru S4-3](notes/results/sprint-4-container.md).
 
 ## Integracja i dalszy rozwój
 
 Obraz z produkcyjnym modelem, HTTP, SQLite i sieć kontenerowa zostały zweryfikowane
-lokalnie na Podman. Niezależny odbiór Docker Engine, wspólny smoke test API i końcowy
-odbiór na `main` należą do integracji S4-4.
+na Podmanie i Docker Desktop. Wspólny `scripts/smoke_api.py` sprawdza usługę z hosta,
+niezależnie od procesu API: status, model, persistence, predykcję i odrzucanie
+błędnych żądań. Dla `sql` porównuje rekordy SQLite przed i po żądaniach;
+dla `disabled` kontrola bazy jest pomijana. Adres usługi, wersja i tryb
+pozostają parametrami skryptu.
+
+Wyniki dotychczasowej weryfikacji i otwarte kryteria odbioru zawiera
+[raport S4-4](notes/results/sprint-4-smoke.md). Końcowy odbiór na `main` wymaga
+potwierdzenia po scaleniu.
 
 | Etap | Zakres |
 | --- | --- |

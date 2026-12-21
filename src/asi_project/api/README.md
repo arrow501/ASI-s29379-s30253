@@ -23,7 +23,8 @@ Zaimplementowano:
 Identyfikator `request_id` w logu odpowiada `predictions.id` w trybie SQL.
 Istniejące bazy wymagają jawnej migracji przy zmianie schematu (`create_all` nie aktualizuje tabel).
 
-Uruchomienie kontenera opisano w [docker/README.md](../../../docker/README.md). Końcowy wspólny smoke test należy do S4-4.
+Uruchomienie kontenera i wspólny smoke test opisano w
+[docker/README.md](../../../docker/README.md).
 
 `/predict` wymaga `X-API-Key`, a `/healthz` pozostaje dostępne bez tokenu.
 
@@ -508,8 +509,9 @@ kolejny poprawny zapis i zamknięcie repository.
 CI sprawdza również instalację i współpracę bibliotek HTTP oraz SQLite w testach pre-flight.
 Testy nie wymagają W&B online, treningu AutoGluona ani produkcyjnego artefaktu.
 Odbiór rzeczywistego modelu w kontenerze na Podman opisano w
-[raporcie S4-3](../../../docs/notes/results/sprint-4-container.md); wspólny smoke i odbiór
-Docker Engine należą do S4-4.
+[raporcie S4-3](../../../docs/notes/results/sprint-4-container.md).
+Wspólny smoke API i wyniki odbioru Docker Engine opisuje
+[raport S4-4](../../../docs/notes/results/sprint-4-smoke.md).
 
 ## Kolejne sprinty
 

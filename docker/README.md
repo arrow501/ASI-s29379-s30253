@@ -4,11 +4,18 @@ Obraz zawiera zatwierdzony model `bank-marketing-model:v0`, Python 3.11 i zależ
 
 ## Przygotowanie i build
 
-W katalogu repozytorium, w środowisku `asi-ml` przygotowanym według [README](../README.md), ustaw `WANDB_MODE=online` (`export WANDB_MODE=online` w Bash lub `$env:WANDB_MODE = "online"` w PowerShell) i pobierz pakiet, jeśli nie został już pobrany:
+W katalogu repozytorium, w środowisku `asi-ml` przygotowanym według [README](../README.md), ustaw
+`WANDB_MODE=online` (`export WANDB_MODE=online` w Bash lub `$env:WANDB_MODE = "online"` w PowerShell)
+i pobierz pakiet, jeśli katalog `data/06_models/production` jeszcze nie istnieje.
 
 ```text
 python -m pip install --no-deps -e .
 python scripts/manage_model_package.py download --artifact wnukdominika-polish-japanese-academy-of-information-tec/ASI-s29379-s30253/bank-marketing-model:v0 --output data/06_models/production
+```
+
+Po pobraniu ustaw `WANDB_MODE=disabled` i przygotuj konfigurację API oraz obraz.
+
+```text
 python scripts/setup_api_env.py
 docker build -f docker/api.Dockerfile -t asi-api:s4 .
 ```
@@ -40,6 +47,51 @@ docker exec asi-s4-api python -c "import os, urllib.request; print(urllib.reques
 
 ## Odbiór
 
+### Automatyczny smoke test HTTP i persistence
+
+Uruchom test na dedykowanych kontenerach i wolumenie, bez równoległych predykcji
+innych klientów. Skrypt porównuje zawartość tabeli przed i po żądaniach.
+W PowerShell odczytaj zatwierdzoną wersję z raportu S3.
+
+```powershell
+$release = Get-Content docs/notes/results/sprint-3-production.json -Raw | ConvertFrom-Json
+Invoke-RestMethod http://127.0.0.1:8080/healthz
+python scripts/smoke_api.py --base-url http://127.0.0.1:8080 --persistence sql --expected-ref $release.artifact_ref --container asi-s4-api --sqlite-path /var/lib/asi/predictions.sqlite
+```
+
+W Bash odpowiednikiem komendy smoke jest:
+
+```bash
+expected_ref="$(python -c 'import json; from pathlib import Path; print(json.loads(Path("docs/notes/results/sprint-3-production.json").read_text(encoding="utf-8"))["artifact_ref"])')"
+python scripts/smoke_api.py --base-url http://127.0.0.1:8080 --persistence sql --expected-ref "$expected_ref" --container asi-s4-api --sqlite-path /var/lib/asi/predictions.sqlite
+```
+
+Klucz jest odczytywany z `API_KEY` w środowisku procesu, a w razie jego braku
+z lokalnego `.env`. Upewnij się, że klient ma tę samą wartość co kontener.
+Jeżeli `.env` jest źródłem klucza dla `--env-file`, usuń ewentualne nadpisanie
+klucza z powłoki testowej (`Remove-Item Env:API_KEY -ErrorAction SilentlyContinue`
+w PowerShell albo `unset API_KEY` w Bash).
+Skrypt korzysta z `docker exec` w celu odczytu SQLite w trybie tylko do odczytu.
+W przypadku lokalnego API i bazy poza kontenerem wystarczy podać `--sqlite-path`
+ze ścieżką hosta, pomijając `--container`.
+
+Oczekiwane pola raportu to `http_checks=passed`, `database_check=passed`,
+`records_after = records_before + 1` oraz identyfikator `prediction_id`.
+Sprawdzana jest zawartość nowego rekordu i niezmienność bazy po błędnych żądaniach
+401/401/422. Niezgodność kończy skrypt kodem 1.
+
+Po uruchomieniu wariantu `disabled` wykonaj analogiczną kontrolę bez parametrów bazy.
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8081/healthz
+python scripts/smoke_api.py --base-url http://127.0.0.1:8081 --persistence disabled --expected-ref $release.artifact_ref
+```
+
+Oczekiwany wynik to `http_checks=passed` i `database_check=not_required`.
+Ten wariant nie wymaga dostępu do SQLite.
+
+### Kontrola ręczna
+
 Otwórz `http://localhost:8080/docs`, sprawdź `/healthz`, użyj **Authorize** z kluczem z lokalnego `.env`, a następnie wyślij `POST /predict` z przykładowym fikcyjnym payloadem:
 
 ```json
@@ -54,6 +106,16 @@ docker exec asi-s4-api python -c "import sqlite3; c=sqlite3.connect('/var/lib/as
 docker stats --no-stream asi-s4-api
 ```
 
-Porównaj `id` w SQLite z `request_id` w logu. Usuń kontener poleceniem `docker rm -f asi-s4-api`, uruchom ponownie tę samą komendę SQL i sprawdź poprzedni rekord oraz zapisz kolejny. Przy zmianie schematu tabeli potrzebna będzie migracja. Po odbiorze można usunąć dedykowane kontenery i wolumen (`docker rm -f asi-s4-api asi-s4-disabled`, następnie `docker volume rm asi-s4-db`), jeśli dane testowe nie są już potrzebne.
+Porównaj `prediction_id` w raporcie smoke z `id` w SQLite i `request_id` w logu.
+Zapisz wynik `docker stats --no-stream asi-s4-api` oraz liczbę rekordów.
+Usuń kontener poleceniem `docker rm -f asi-s4-api`, uruchom ponownie tę samą komendę
+SQL z zachowanym wolumenem i powtórz smoke. `records_before` powinno odpowiadać
+poprzedniemu `records_after`, a poprzednie rekordy powinny pozostać w bazie.
+Przy zmianie schematu tabeli potrzebna będzie migracja. Po odbiorze można usunąć
+dedykowane kontenery i wolumen (`docker rm -f asi-s4-api asi-s4-disabled`,
+następnie `docker volume rm asi-s4-db`), jeśli dane testowe nie są już potrzebne.
 
-Wyniki pomiarów lokalnych zapisano w [notatce S4-3](../docs/notes/results/sprint-4-container.md). W S5 rozszerzymy listę dozwolonych plików w `.dockerignore` dla obrazu UI. Obraz API zostanie użyty z UI i Postgres przez Compose, a docelowym środowiskiem jest `linux/amd64`.
+Wyniki pomiarów lokalnych zapisano w [notatce S4-3](../docs/notes/results/sprint-4-container.md)
+oraz [raporcie S4-4](../docs/notes/results/sprint-4-smoke.md).
+W S5 rozszerzymy listę dozwolonych plików w `.dockerignore` dla obrazu UI.
+Obraz API zostanie użyty z UI i Postgres przez Compose, a docelowym środowiskiem jest `linux/amd64`.
