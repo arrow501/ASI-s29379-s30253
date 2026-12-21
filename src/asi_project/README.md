@@ -237,6 +237,18 @@ Potwierdzenie `<nazwa_pakietu>.wandb.json` powstaje obok pakietu i zawiera konkr
 identyfikator, np. `entity/project/bank-marketing-model:v3`. Zapisz ten identyfikator
 w notatce odbioru razem z decyzją S3-2. Sam alias `production` może później zmienić wskazanie.
 
+Publikacja zapisuje `package_sha256` w metadanych artefaktu W&B i w potwierdzeniu.
+Suma obejmuje względne ścieżki i zawartość wszystkich plików, w tym `metadata.json`
+i cały katalog `model/`. Potwierdzenie pozostaje poza pakietem, więc można przenieść
+go wraz z potwierdzeniem do innego katalogu bez zmiany sumy.
+
+Pobieranie weryfikuje sumę przed wczytaniem modelu i zapisuje ją w nowym potwierdzeniu.
+API ponawia kontrolę przy starcie. Dla zatwierdzonego
+[`bank-marketing-model:v0` z S3](../../docs/notes/results/sprint-3-production.json)
+obowiązuje suma z raportu. Inne starsze artefakty bez sumy w W&B wymagają ponownej
+publikacji z zaufanego źródła. Jeśli tylko lokalne potwierdzenie nie zawiera sumy,
+wystarczy ponownie pobrać wersję z kompletnymi metadanymi do nowego katalogu.
+
 **Pobranie i użycie na innym checkoutcie.** Wklej zapisany identyfikator wersji.
 Można również podać `entity/project/bank-marketing-model:production`; potwierdzenie
 pobrania zapisze wersję, na którą wskazywał alias.

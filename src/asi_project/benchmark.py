@@ -18,34 +18,7 @@ from pathlib import Path
 
 from asi_project.metrics import compute_metrics
 from asi_project.pipelines.experiments.artifacts import read_json
-from asi_project.provenance import data_fingerprint, git_provenance
-
-
-def artifact_inventory(path):
-    """Logical bytes and content digest of all native files, including dependencies."""
-    path = Path(path)
-    if path.is_symlink():
-        raise ValueError("Benchmark artifacts must not contain symbolic links.")
-    files = [path] if path.is_file() else sorted(path.rglob("*"))
-    digest = hashlib.sha256()
-    size = count = 0
-    for file in files:
-        if file.is_symlink():
-            raise ValueError("Benchmark artifacts must not contain symbolic links.")
-        if not file.is_file():
-            continue
-        name = file.name if path.is_file() else file.relative_to(path).as_posix()
-        digest.update(name.encode() + b"\0")
-        content_hash = hashlib.sha256()
-        with file.open("rb") as stream:
-            while chunk := stream.read(1024 * 1024):
-                size += len(chunk)
-                content_hash.update(chunk)
-        digest.update(content_hash.digest())
-        count += 1
-    if count == 0 or size == 0:
-        raise ValueError(f"Empty or missing native artifact: {path}")
-    return {"bytes": size, "files": count, "sha256": digest.hexdigest()}
+from asi_project.provenance import artifact_inventory, data_fingerprint, git_provenance
 
 
 def timing_summary(samples, rows):

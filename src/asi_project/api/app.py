@@ -23,9 +23,26 @@ from asi_project.api.repository import (
 )
 from asi_project.api.schemas import HealthResponse, PredictionRequest, PredictionResponse
 from asi_project.api.settings import ApiSettings
+from asi_project.model_artifacts import verify_package_checksum
 from asi_project.model_package import load_model_package, predict_model_package
 
 _VERSION_REF = re.compile(r"[^/:\s]+/[^/:\s]+/[^/:\s]+:v[0-9]+")
+_REQUESTED_REF = re.compile(r"((?:[^/:\s]+/){0,2}[^/:\s]+):([^/:\s]+)")
+
+
+def _validate_requested_ref(requested_ref: object, artifact_ref: str) -> None:
+    """Porównuje żądaną wersję lub alias z wynikiem pobrania z W&B."""
+    match = _REQUESTED_REF.fullmatch(requested_ref) if isinstance(requested_ref, str) else None
+    if not match:
+        raise ValueError("Invalid requested_ref in model artifact receipt.")
+
+    requested_name, selector = match.groups()
+    resolved_name, version = artifact_ref.rsplit(":", 1)
+    # W&B pozwala pominąć nazwę zespołu lub zespołu i projektu.
+    if not f"/{resolved_name}".endswith(f"/{requested_name}"):
+        raise ValueError("requested_ref and artifact_ref identify different artifacts.")
+    if re.fullmatch(r"v[0-9]+", selector) and selector != version:
+        raise ValueError("requested_ref and artifact_ref identify different versions.")
 
 
 _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
@@ -62,6 +79,9 @@ def _read_model_receipt(package_dir: Path) -> dict:
     if not isinstance(artifact_ref, str) or not _VERSION_REF.fullmatch(artifact_ref):
         raise ValueError("artifact_ref must identify entity/project/artifact:vN.")
 
+    if "requested_ref" in receipt:
+        _validate_requested_ref(receipt["requested_ref"], artifact_ref)
+    verify_package_checksum(package_dir, artifact_ref, receipt)
     return receipt
 
 
