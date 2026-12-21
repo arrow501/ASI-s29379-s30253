@@ -308,7 +308,8 @@ ale `"Technician"` i `"tehcnician"` są odrzucane.
 Kontrakt dopuszcza rekord z samymi brakami. Możliwość obliczenia takiej
 predykcji nie oznacza, że jej jakość będzie wystarczająca.
 
-Błędne wejście powoduje 422 bez wywołania modelu. Bezpośrednie użycie
+Niepoprawny JSON lub dane niespełniające schematu powodują 422 bez wywołania modelu.
+Body, którego nie można zdekodować (np. niepoprawne UTF-8), może zwrócić 400. Bezpośrednie użycie
 schematu poza HTTP zgłasza `ValidationError` Pydantic.
 
 ### Predykcja i odpowiedź
@@ -350,7 +351,7 @@ Invoke-RestMethod -Uri http://127.0.0.1:8000/predict -Method Post `
     -ContentType "application/json" -InFile request.json
 ```
 
-Poprawna predykcja zwraca 200, błędne wejście 422 bez wywołania modelu.
+Poprawna predykcja zwraca 200, błędne wejście 422 (lub 400 przy błędzie dekodowania) bez wywołania modelu.
 Błąd backendu lub niepoprawny wynik modelu zwraca 500 ze stałym JSON-em:
 
 ```json
@@ -408,7 +409,7 @@ walidacja wejścia
 → HTTP 200
 ```
 
-Błędne wejście (422), błąd predykcji i niepoprawny wynik modelu (500)
+Błędne wejście (400/422), błąd predykcji i niepoprawny wynik modelu (500)
 nie wywołują zapisu. `/healthz` również nie zapisuje rekordu.
 
 Zgłoszony przez repository `PersistenceError` powoduje HTTP 503:
@@ -452,7 +453,7 @@ Przykład udanej predykcji:
 Sukces pojawia się po zakończeniu zapisu (commit w trybie `sql`). Błąd modelu
 (500) ma status `prediction_failed`, a błąd zapisu (503 lub nieoczekiwany 500)
 `persistence_failed`. Błędy mają severity `ERROR`. Żądania odrzucone przed
-predykcją (401, 422) i healthcheck nie tworzą zdarzenia predykcji.
+predykcją (400, 401, 422) i healthcheck nie tworzą zdarzenia predykcji.
 Czas obejmuje predykcję i zapis; identyfikator służy do rozróżnienia zdarzeń.
 Log nie zawiera payloadu, nagłówków, sekretów ani treści wyjątków.
 Uvicorn może dodatkowo emitować własne access logi.

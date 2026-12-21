@@ -149,7 +149,12 @@ def create_app(
         "/predict",
         response_model=PredictionResponse,
         dependencies=[Depends(_api_key_header)],
-        responses={401: {"description": "Invalid or missing API key"}},
+        responses={
+            400: {"description": "Request body could not be decoded"},
+            401: {"description": "Invalid or missing API key"},
+            500: {"description": "Prediction or unexpected persistence failure"},
+            503: {"description": "Prediction persistence failed"},
+        },
     )
     def predict(payload: PredictionRequest, request: Request) -> PredictionResponse:
         """Przewiduje jeden rekord przez wspólną obsługę pakietu i zapisany próg."""
