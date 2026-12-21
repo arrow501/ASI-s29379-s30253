@@ -5,9 +5,11 @@ rozwijacie jeden wspólny projekt: od danych i poprawnego eksperymentu, przez re
 pipeline i wybór modelu, aż po API, persistence, interfejs użytkownika, konteneryzację
 i wdrożenie w Google Cloud.
 
-Zaimplementowane są S1–S3: przygotowanie danych, pipeline Kedro, eksperymenty,
-pakowanie i pobranie wybranego modelu. API, persistence, UI i wdrożenie należą do S4–S6.
-[Podsumowanie S3 i model do S4](docs/notes/sprint-3-closeout.md).
+Zaimplementowane są przygotowanie danych, pipeline Kedro, eksperymenty i pakowanie
+modelu (S1–S3) oraz API z autoryzacją, SQLite i kontenerem (S4).
+Komponent kontenerowy zweryfikowano lokalnie na Podman; niezależny odbiór Docker Engine
+i wspólny smoke test kończą integrację S4. UI, Compose i wdrożenie pozostają w S5–S6.
+[Uruchomienie API w kontenerze](docker/README.md) · [Raport odbioru S4-3](docs/notes/results/sprint-4-container.md).
 
 <!-- KARTA-PROJEKTU:START -->
 ## Karta projektu (wypełnia zespół w Sprincie 1)
@@ -128,7 +130,7 @@ Najważniejsze pliki Sprintu 1:
 | `src/asi_project/model.py` | zespół | sklearn Pipeline z model preprocessing |
 | `notebooks/01_eda.ipynb` | zespół | EDA i decyzje o danych |
 | `notebooks/02_baseline.ipynb` | zespół | baseline i `metrics.json` |
-| `docs/architecture.md` | zespół | diagram v0 systemu docelowego |
+| `docs/architecture.md` | zespół | aktualny diagram i architektura systemu |
 | `src/asi_project/datasets.yaml` | prowadząca | kontrakt datasetów — nie edytujemy |
 
 ## Kedro quickstart — Sprint 2
@@ -263,19 +265,19 @@ Stan wymagań i dowody odbioru: [zamknięcie Sprintu 3](docs/notes/sprint-3-clos
 - Kontrakt danych potwierdza dokładnie dwie klasy targetu i obecność klasy pozytywnej.
 - LogisticRegression porównana z DummyClassifier na metryce głównej.
 - `metrics.json` z pełnych danych przechodzi walidację.
-- Karta projektu i diagram v0 są uzupełnione.
+- Karta projektu i diagram architektury są uzupełnione.
 - Każda osoba ma owned item z merytorycznym review innej osoby.
 
 Pełna lista i kroki: [`docs/sprints/SPRINT_1.md`](docs/sprints/SPRINT_1.md).
 Wynik integracji i pozostałe potwierdzenia: [podsumowanie Sprintu 1](docs/notes/sprint-1-wrap-up.md).
 
-## Architektura i scaffold S1–S6
+## Architektura S1–S6
 
 Docelowy system budujemy warstwami — każdy sprint aktywuje i rozwija kolejną:
 
 dane → pipeline → eksperymenty i artefakt → API i stan → UI i compose → chmura
 
-S1–S3 mają działający kod. Katalogi S4–S6 zawierają jeszcze scaffold i opisy planowanych
+S1–S4 mają działający kod komponentów, a katalogi S5–S6 zawierają opisy planowanych
 kontraktów. Bazowe moduły S1 zachowują niezależność od Kedro, W&B i AutoGluona.
 
 | Element / katalog | Sprint | Rola |
@@ -285,8 +287,8 @@ kontraktów. Bazowe moduły S1 zachowują niezależność od Kedro, W&B i AutoGl
 | `src/asi_project/` (`config`, `data`, `model`, `metrics`, `download`) | S1 | kontrakt danych, trzy typy przetwarzania, baseline, metryki |
 | `notebooks/` | S1 | EDA i baseline |
 | `data/01_raw/` | S1 | pełne dane (poza gitem) i próbka CI |
-| `scripts/` | S1, rozszerzany w S3–S6 | dane, środowisko, pakowanie i smoke modelu; smoke API od S4 |
-| `tests/` | S1–S4 | testy kontraktów, nodów, eksperymentów i pakietów; testy API od S4 |
+| `scripts/` | S1, rozszerzany w S3–S6 | dane, środowisko, pakowanie, smoke modelu i setup API; wspólny smoke API w S4-4 |
+| `tests/` | S1–S4 | testy kontraktów, nodów, eksperymentów, pakietów i API |
 | `.github/workflows/ci.yml` | S1 → S6 | CI rośnie razem z systemem |
 | `conf/` (`base`, `local`, `ci`) | S2 | konfiguracja Kedro |
 | `src/asi_project/pipelines/` | S2 → S3 | baseline S2 i trzy protokoły eksperymentów S3 |
@@ -294,7 +296,7 @@ kontraktów. Bazowe moduły S1 zachowują niezależność od Kedro, W&B i AutoGl
 | pakiet modelu (opis w `src/asi_project/README.md`) | S3 | katalog z modelem i `metadata.json` |
 | `docs/model_card.md` | S3 | Model Card |
 | `src/asi_project/api/` | S4 | usługa: kontrakt, ustawienia, persistence |
-| `docker/` | S4 → S5 | obrazy API i UI, docker compose |
+| `docker/` | S4 → S5 | obraz API w S4; obraz UI i Compose w S5 |
 | `ui/` | S5 | interfejs Streamlit |
 | `deploy/` | S6 | Cloud Run, Secret Manager, release |
 | `docs/adr/` | S2 → S6 | ADR-1, ADR-2, ADR-3 |
@@ -304,3 +306,4 @@ Ogólną architekturę warstw opisuje [`docs/architecture.md`](docs/architecture
 Przypięte instalacje kolejnych sprintów: `requirements/preflight-s2.txt` (Kedro, pod koniec S1),
 `requirements/preflight-s3.txt` (W&B i AutoGluon, pod koniec S2) oraz
 `requirements/preflight-s4.txt` (FastAPI, Uvicorn, SQLAlchemy i testy HTTP).
+Obraz API korzysta z osobnego, minimalnego `requirements/api-runtime.txt`.

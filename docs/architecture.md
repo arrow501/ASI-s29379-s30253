@@ -1,184 +1,107 @@
 # Architektura systemu
 
-Ten dokument opisuje architekturę systemu po S3. Diagram v0 zachowuje plan z S1;
-sekcje S2 i S3 przedstawiają zaimplementowane przepływy. API, persistence, UI i chmura
-należą do kolejnych sprintów.
+Aktualny system obejmuje przygotowanie danych, trening i eksperymenty, wersjonowanie
+modelu oraz usługę API działającą w kontenerze z opcjonalnym zapisem predykcji do SQLite.
+Odbiór integracyjny S4 pozostaje w S4-4. UI, Compose i wdrożenie w chmurze należą do S5–S6.
 
-## Architektura docelowa (scaffold)
-
-Tak wygląda system po sześciu sprintach — na poziomie warstw. To mapa odpowiedzialności,
-a nie diagram do skopiowania: diagram v0 (niżej) rysujecie sami.
-
-Relacje między warstwami (opis tekstowy, nie diagram):
-
-- training: dane → pipeline Kedro → artefakt modelu
-- serving: UI → API → model (artefakt wczytany przez API)
-- state: API → persistence
-- deployment: API + UI → Cloud Run
-
-| Warstwa | Odpowiedzialność | Sprint | Miejsce w repozytorium |
-|---|---|---|---|
-| Dane i kontrakt | źródło danych, kontrakt, input normalization, training-only filtering | S1 | `data/01_raw/`, `src/asi_project/datasets.yaml`, `src/asi_project/data.py` |
-| Pipeline | odtwarzalne przetwarzanie i trening od surowych danych | S2 | `conf/`, `src/asi_project/pipelines/` |
-| Eksperymenty i artefakt | porównanie runów, wybór modelu, pakiet modelu ładowalny poza treningiem | S3 | W&B, pakiet modelu, `docs/model_card.md` |
-| API | kontrakt usługi, walidacja na granicy, model wczytywany raz | S4 | `src/asi_project/api/`, `docker/` |
-| Persistence | zapis predykcji poza procesem aplikacji (tryby `sql` / `disabled`) | S4 → S5 → S6 | repository w API, Postgres w compose |
-| UI | formularz jako klient API | S5 | `ui/`, `docker/`, `docker-compose.yml` |
-| Chmura | wdrożenie, sekret, logi, release | S6 | `deploy/`, Cloud Run, Secret Manager, Cloud Logging |
-
-## Diagram v0 (Sprint 1)
-
-Narysujcie, jak — według waszej obecnej wiedzy — będzie wyglądał system na koniec projektu.
-Diagram v0 nie musi być poprawny w szczegółach; ma pokazać wasze rozumienie przepływu.
-Sama lista warstw z sekcji wyżej nie wystarcza — diagram pokazuje wasz system i wasze decyzje.
-
-Na diagramie zaznaczcie co najmniej:
-
-- skąd pochodzą dane i gdzie żyje kontrakt danych;
-- gdzie działa każdy z trzech typów przetwarzania: input normalization, training-only
-  filtering, model preprocessing;
-- gdzie powstaje model i jak trafia tam, gdzie wykonuje się predykcja;
-- kto lub co wysyła żądanie predykcji i co dostaje w odpowiedzi;
-- gdzie przechowywany jest stan (np. zapis predykcji);
-- które elementy już istnieją po Sprincie 1, a które są planowane.
-
-Diagram umieśćcie w bloku `mermaid` w sekcji poniżej (GitHub renderuje Mermaid w Markdown)
-albo jako obraz w `docs/` z linkiem w tej sekcji. Usuńcie znaczniki TODO, gdy diagram będzie
-gotowy — sprawdza to `python scripts/check_dod.py`.
+## Przepływ danych, modelu i predykcji
 
 <!-- DIAGRAM-V0:START -->
 ```mermaid
 flowchart TB
-    subgraph DATA["Dane i kontrakt — S1"]
-        UCI["UCI Bank Marketing (bank-full)"] --> RAW["bank-full.csv<br/>lokalnie, poza Gitem"]
-        CONTRACT["datasets.yaml + project.yaml<br/>target y, ALLOWED/EXCLUDED, time_ordered"]
+    subgraph TRAINING["Trening i eksperymenty — host"]
+        RAW["UCI Bank Marketing<br/>pełne dane poza Gitem / próbka CI"]
+        CONTRACT["datasets.yaml + project.yaml"]
+        PREP["Kedro data_processing<br/>walidacja, normalize_input, training-only filtering"]
+        TRAIN["Chronologiczny split i trening<br/>preprocessing w sklearn Pipeline"]
+        SELECT["Wybór modelu i progu na validation"]
+        PACKAGE["Pakiet modelu<br/>model/ + metadata.json"]
+        RAW --> PREP --> TRAIN --> SELECT --> PACKAGE
+        CONTRACT -.-> PREP
+        CONTRACT -.-> TRAIN
+        SELECT --> REPORT["Metryki i raporty eksperymentów"]
     end
-
-    subgraph TRAINING["Przygotowanie danych i baseline — S1"]
-        NORM["normalize_input()<br/>input normalization"]
-        FILTER["filter_training_rows()<br/>tylko dane treningowe"]
-        SPLIT["Podział time_ordered<br/>train / test"]
-        PREP["Model preprocessing w sklearn Pipeline<br/>imputacja, skalowanie, kodowanie"]
-        MODELS["DummyClassifier + LogisticRegression<br/>porównanie F1, predict_proba()"]
-        METRICS["metrics.json<br/>metryki i confusion matrix"]
+    PACKAGE -->|"publikacja zatwierdzonego modelu"| WB["W&B Artifact: bank-marketing-model:v0"]
+    REPORT -.->|"opcjonalny tracking"| WBREPORT["W&B experiment-report"]
+    WB --> DOWNLOAD["Pobranie na hoście<br/>kontrola ref i SHA-256 + receipt"]
+    DOWNLOAD --> BUILD["Dockerfile + runtime pip<br/>weryfikacja pakietu podczas builda"]
+    BUILD --> IMAGE["Obraz API z pakietem v0"]
+    subgraph SERVING["Kontener API — jeden proces, UID 10001"]
+        START["Start: ApiSettings, weryfikacja receipt i sumy,<br/>load_model_package raz"]
+        HEALTH["GET /healthz<br/>status, model_version, persistence"]
+        PRED["POST /predict<br/>X-API-Key, walidacja, predict_model_package"]
+        REPO["PredictionRepository"]
+        START -.-> HEALTH
+        START -.-> PRED
+        PRED --> REPO
+        REPO -->|sql| SQL["SQLAlchemy + transakcja"]
+        REPO -->|disabled| NONE["Bez zapisu"]
+        SQL -->|commit| RESPONSE["HTTP 200: prediction, probability_positive, model_version"]
+        NONE --> RESPONSE
+        RESPONSE -.-> LOG["JSON stdout: request_id, wynik lub błąd"]
+        PRED -.->|"błąd predykcji"| LOG
+        SQL -.->|"błąd zapisu"| LOG
     end
-
-    RAW --> NORM --> FILTER --> SPLIT --> PREP --> MODELS --> METRICS
-    CONTRACT -.-> NORM
-    CONTRACT -.-> SPLIT
-    CONTRACT -.-> PREP
-
-    ARTEFACT["Pakiet modelu — plan S3"]
-    MODELS --> ARTEFACT
-
-    subgraph SERVING["Predykcja i stan — plan S4–S5"]
-        UI["Streamlit UI<br/>fikcyjne dane klienta"]
-        API["API<br/>walidacja + normalize_input()"]
-        DB["Persistence<br/>zapis predykcji"]
-        UI -->|"żądanie predykcji"| API
-        API -->|"P(y=yes) i predykcja"| UI
-        API --> DB
-    end
-
-    ARTEFACT -->|"model wczytany raz"| API
-    CLOUD["Cloud Run, secret i logi — plan S6"]
-    API -.-> CLOUD
-    UI -.-> CLOUD
-
-    classDef s1 fill:#e8f5e9,stroke:#2e7d32,color:#111;
-    classDef planned fill:#f5f5f5,stroke:#616161,stroke-dasharray:5 5,color:#111;
-    class UCI,RAW,CONTRACT,NORM,FILTER,SPLIT,PREP,MODELS,METRICS s1;
-    class ARTEFACT,UI,API,DB,CLOUD planned;
+    IMAGE --> START
+    ENV["Konfiguracja runtime<br/>API_KEY, PORT, MODEL_PACKAGE_PATH,<br/>PERSISTENCE_MODE, DATABASE_URL"] --> START
+    SQL --> VOLUME[("Nazwany wolumen SQLite<br/>predictions.sqlite")]
+    CLIENT["Klient HTTP"] --> HEALTH
+    CLIENT --> PRED
+    HEALTH --> CLIENT
+    RESPONSE --> CLIENT
 ```
-
-Źródłem danych jest UCI Bank Marketing, a reguły targetu, dozwolonych cech i podziału przechowują kontrakty w repozytorium. Input normalization jest wspólne dla treningu i przyszłego API, training-only filtering dotyczy wyłącznie treningu, a preprocessing wymagający `fit()` należy do sklearn `Pipeline`. W Sprincie 1 porównamy `DummyClassifier` i `LogisticRegression` na podziale `time_ordered`, zapisując metryki dla klasy `yes`. Zielone elementy będą istnieć po Sprincie 1, a szare są planowane: pakiet modelu trafi do API, które zwróci do UI wartość `P(y=yes)` i zapisze predykcję w warstwie persistence. Docelowo API i UI zostaną wdrożone w Cloud Run z osobnym sekretem i logami.
 <!-- DIAGRAM-V0:END -->
 
-## Pipeline Kedro — Sprint 2
+## Trening i pakiet modelu
 
-Domyślny pipeline łączy trzy nody przygotowania S2-2 z trzema nodami treningu S2-3.
+- Kontrakt danych w `src/asi_project/datasets.yaml` oraz decyzje zespołu w `project.yaml`
+  określają target `y`, cechy i chronologiczną strategię podziału.
+- Pipeline Kedro przekazuje `prepared_data` z `data_processing` do `data_science`.
+  Normalizacja wejścia jest wspólna dla treningu i predykcji, a filtrowanie rekordów bez targetu
+  dotyczy treningu. Imputacja, skalowanie i kodowanie wymagające `fit` pozostają w modelu.
+- Eksperymenty obejmują holdout, foldy chronologiczne i bagging. Konfigurację i próg
+  wybieramy na validation przed końcowym testem. Raporty i pakiety są zapisywane lokalnie;
+  tracking W&B jest opcjonalny. Publikacja zatwierdzonego modelu jest osobną operacją.
+- Produkcyjny `v0` to chronologiczny baseline LogisticRegression ze sklearn Pipeline.
+  Metadane zawierają kontrakt cech, próg, metryki, wersje bibliotek i pochodzenie modelu.
+  Potwierdzenie `.wandb.json` wskazuje konkretny ref i sumę pakietu;
+  starszy `v0` jest weryfikowany względem sumy z raportu S3.
 
-```mermaid
-flowchart TB
-    RAW["raw_data<br/>pełny CSV lokalnie / próbka w CI"]
-    subgraph DP["data_processing — S2-2"]
-        VALIDATE["validate_data<br/>walidacja kontraktu"]
-        NORMALIZE["normalize_data<br/>input normalization"]
-        FILTER["filter_data<br/>training-only filtering"]
-        VALIDATE --> NORMALIZE --> FILTER
-    end
-    DATA["prepared_data<br/>granica S2-2 → S2-3"]
-    PROJECT["params:project<br/>kontrakt, cechy, split, seed"]
-    SPLIT["split_data<br/>chronologicznie 80/20"]
-    TRAINSET["X_train, y_train"]
-    TESTSET["X_test, y_test"]
-    TRAIN["train_models<br/>sklearn preprocessing + LogisticRegression<br/>DummyClassifier"]
-    LIMIT["params:training<br/>max_iter"]
-    MODEL["trained_model<br/>pickle: baseline.pkl"]
-    DUMMY["dummy_model<br/>w pamięci"]
-    EVAL["evaluate_models<br/>metryki obu modeli + metadane"]
-    MODE["params:reporting.data_mode<br/>full / sample"]
-    METRICS["metrics<br/>JSON: metrics.json"]
+Szczegóły: [ADR-1 — przetwarzanie](adr/0001-gdzie-zyje-przetwarzanie.md),
+[ADR-2 — wybór modelu](adr/0002-wybor-modelu.md), [Model Card](model_card.md),
+[pakiet modelu i komendy](../src/asi_project/README.md).
 
-    RAW --> VALIDATE
-    FILTER --> DATA --> SPLIT
-    PROJECT -.-> VALIDATE
-    PROJECT -.-> FILTER
-    PROJECT -.-> SPLIT
-    PROJECT -.-> TRAIN
-    PROJECT -.-> EVAL
-    SPLIT --> TRAINSET --> TRAIN
-    SPLIT --> TESTSET --> EVAL
-    TRAINSET -->|"y_train: liczba rekordów"| EVAL
-    LIMIT -.-> TRAIN
-    TRAIN --> MODEL --> EVAL
-    TRAIN --> DUMMY --> EVAL
-    MODE -.-> EVAL
-    EVAL --> METRICS
+## API, stan i kontener
 
-```
+Usługa wczytuje i sprawdza pakiet jednokrotnie przy starcie. `/healthz` jest dostępne bez
+klucza; `/predict` wymaga `X-API-Key`, waliduje jedno wejście bez targetu i używa
+`predict_model_package` wraz z zapisanym preprocessingiem i progiem. Błędy autoryzacji
+lub walidacji nie uruchamiają predykcji. W trybie SQL zapis zatwierdza się przed HTTP 200,
+a błąd zapisu zwraca 503. `request_id` w JSON logu odpowiada `predictions.id`.
+Tryb `disabled` nie otwiera bazy ani nie tworzy jej pliku. Plik SQLite znajduje się
+poza obrazem na nazwanym wolumenie, który zachowuje stan po odtworzeniu kontenera.
 
-Preprocessing dopasowuje się tylko na treningu i jest zapisany razem z modelem.
-Wyniki trafiają do `data/06_models/` i `data/08_reporting/`; CI używa podkatalogów
-`ci/`. Check integracji wymaga trwałych wyjść i wczytuje je przez nowy katalog.
-Kontrakt połączenia i komendy odbioru są w
-[handoffie S2-2/S2-3](notes/sprint-2-handoff.md).
+Obraz Python 3.11 slim zawiera minimalne zależności pip i pobrany pakiet `v0`.
+Budowanie oraz uruchamianie API wykorzystują gotowe pliki modelu, a sekret i ustawienia
+są przekazywane w runtime. API nasłuchuje na `0.0.0.0:$PORT`; klient hosta korzysta
+z mapowanego portu, klient na wspólnej sieci kontenerowej z nazwy usługi i portu
+wewnętrznego. Wymiana modelu oznacza ponowny build i tag obrazu. Opcjonalnie można
+wskazać inny zweryfikowany pakiet przez `MODEL_PACKAGE_PATH`.
 
-## Eksperymenty i pakiet modelu: Sprint 3
+Szczegóły: [kontrakt HTTP i persistence](../src/asi_project/api/README.md),
+[uruchomienie kontenera](../docker/README.md), [ADR-3 — propozycja](adr/0003-model-delivery.md),
+[wyniki odbioru S4-3](notes/results/sprint-4-container.md).
 
-```mermaid
-flowchart LR
-    RAW[raw_data] --> DP[data_processing]
-    DP --> SPLIT[holdout albo foldy]
-    SPLIT --> TRAIN[baseline i cztery konfiguracje AutoGluona]
-    TRAIN --> FREEZE[selection.json: wybór i progi]
-    FREEZE --> TEST[opcjonalny test końcowych 20%]
-    FREEZE --> PACK[package_experiment_models]
-    TEST --> PACK
-    PACK --> LOCAL[model/ i metadata.json każdego kandydata]
-    PACK --> TRACK[track_experiment]
-    TRACK --> REPORT[W&B: experiment-report, jeśli włączony]
-    LOCAL --> PUBLISH[osobna publikacja zatwierdzonego pakietu]
-    PUBLISH --> PROD[W&B: bank-marketing-model:v0, production]
-    PROD --> DOWNLOAD[download_model_package]
-    DOWNLOAD --> LOAD[load_model_package]
-    LOAD --> PREDICT[predict_model_package bez treningu]
-```
+## Integracja i dalszy rozwój
 
-Konfiguracja i progi powstają na validation lub predykcjach foldów, przed testem.
-Preprocessing wymagający `fit` jest częścią modelu; predykcja pakietu wykonuje
-wspólną normalizację i używa progu z metadanych. Pakowanie jest lokalne i działa
-również przy `WANDB_MODE=disabled`; tracking raportów i publikacja modelu to osobne operacje.
+Obraz z produkcyjnym modelem, HTTP, SQLite i sieć kontenerowa zostały zweryfikowane
+lokalnie na Podman. Niezależny odbiór Docker Engine, wspólny smoke test API i końcowy
+odbiór na `main` należą do integracji S4-4.
 
-Wybrano chronologiczny baseline, opisany w [ADR-2](adr/0002-wybor-modelu.md).
-Smoke online pobiera `production`, wczytuje pakiet w nowym procesie i sprawdza
-pięć predykcji. [Dowody odbioru i przekazanie do S4](notes/sprint-3-closeout.md).
-API wykorzysta te same funkcje ładowania i predykcji.
+| Etap | Zakres |
+| --- | --- |
+| S5 | Streamlit jako klient HTTP, PostgreSQL jako implementacja repository, wspólne środowisko Docker Compose |
+| S6 | Obrazy `linux/amd64` w Cloud Run, Secret Manager, Cloud Logging, persistence domyślnie wyłączone |
 
-## Historia zmian architektury
-
-| Sprint | Zmiana | Powiązany ADR |
-|---|---|---|
-| S1 | diagram v0 | — |
-| S2 | połączony graf Kedro: przygotowanie, trening i trwałe wyjścia | [ADR-1](adr/0001-gdzie-zyje-przetwarzanie.md) |
-| S3 | eksperymenty, przenośne pakiety, W&B production i niezależna predykcja | [ADR-2](adr/0002-wybor-modelu.md) |
+Architektura treningu pozostaje dostępna niezależnie od usługi i umożliwia odtworzenie
+modelu oraz ponowne przygotowanie jego pakietu.

@@ -501,6 +501,22 @@ def test_openapi_declares_key_security():
     }
     assert schema["paths"]["/predict"]["post"]["security"] == [{"APIKeyHeader": []}]
     assert "security" not in schema["paths"]["/healthz"]["get"]
+    assert {"200", "400", "401", "422", "500", "503"} <= set(
+        schema["paths"]["/predict"]["post"]["responses"]
+    )
+
+
+def test_invalid_utf8_body_requires_auth_and_never_predicts(api_bundle):
+    package, _, predictor = api_bundle
+    body = b'{"job":"\xff"}'
+    with TestClient(create_app(package)) as client:
+        headers = {"Content-Type": "application/json"}
+        assert client.post("/predict", content=body, headers=headers).status_code == 401
+        headers["X-API-Key"] = "test-api-key"
+        response = client.post("/predict", content=body, headers=headers)
+        assert response.status_code == 400
+        assert isinstance(response.json()["detail"], str)
+    predictor.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", ["sql", "disabled"])
@@ -524,6 +540,10 @@ def test_prediction_logs_http_outcomes(
     def verify_committed_before_log(logger, **event):
         if mode == "sql" and event["http_status"] == 200:
             assert len(rows(database)) == 1
+            with closing(sqlite3.connect(database)) as connection:
+                assert connection.execute("SELECT id FROM predictions").fetchone() == (
+                    event["request_id"],
+                )
         emit(logger, **event)
 
     monkeypatch.setattr(api_module, "log_prediction", verify_committed_before_log)

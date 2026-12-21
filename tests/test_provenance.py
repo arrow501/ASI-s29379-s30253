@@ -7,7 +7,21 @@ import subprocess
 import pandas as pd
 import pytest
 
-from asi_project.provenance import data_fingerprint, git_provenance
+from asi_project.provenance import artifact_inventory, data_fingerprint, git_provenance
+
+
+def test_artifact_checksum_uses_portable_paths_and_case_sensitive_order(tmp_path):
+    # Independent byte sequence, including nested paths and mixed-case names.
+    files = [("Z.txt", b"first"), ("a/model.pkl", b"second"), ("a/z.json", b"third")]
+    expected = hashlib.sha256(
+        b"".join(name.encode() + b"\0" + hashlib.sha256(data).digest() for name, data in files)
+    ).hexdigest()
+    for directory in (tmp_path / "original", tmp_path / "relocated"):
+        for name, data in reversed(files):
+            target = directory / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        assert artifact_inventory(directory) == {"bytes": 16, "files": 3, "sha256": expected}
 
 
 def test_fingerprint_detects_value_order_target_headers_and_index():

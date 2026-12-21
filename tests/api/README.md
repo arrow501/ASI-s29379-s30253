@@ -1,23 +1,18 @@
-# tests/api
+# Testy API — Sprint 4
 
-> Sprint 4: testy przygotowuje zespół. To wskazówki, nie gotowe rozwiązanie.
+Testy działają lokalnie i w CI z `requirements/preflight-s4.txt`. Używają
+`fastapi.testclient.TestClient`, lekkich podstawień modelu, rzeczywiście zapisanego
+małego pakietu sklearn i tymczasowych baz SQLite. Nie wymagają konta W&B ani pełnych danych.
 
-Testy API bez prawdziwego modelu i bez prawdziwej bazy (wstrzykiwanie zależności):
-błąd walidacji 422, brak lub zły token 401, zapis przez repository na tymczasowej bazie
-oraz tryb persistence `disabled`.
+- `/healthz`, `/predict`, kody 200/400/401/422/500/503, schemat odpowiedzi i OpenAPI;
+- autoryzacja przed odczytem body, konfiguracja i setup klucza;
+- integralność pakietu, model wczytywany raz i zgodność z predykcją bezpośrednią;
+- zapis, rollback, równoległe transakcje, tryb `disabled` i korelacja logów z bazą.
 
+```text
+python -m pytest -q tests/api
+```
 
-Po utworzeniu aplikacji użyjcie `fastapi.testclient.TestClient` (zależność HTTPX jest
-w `requirements/preflight-s4.txt`). Testy nie wymagają konta W&B ani pełnych danych:
-
-- podstawcie lekki model testowy i używajcie tymczasowej bazy SQLite dla `sql`;
-- sprawdźcie `GET /healthz` bez tokenu;
-- sprawdźcie `POST /predict`: 200 dla poprawnego żądania, 422 dla błędnego wejścia,
-  401 dla brakującego i błędnego tokenu;
-- sprawdźcie schemat predykcji i zapis rekordu tylko w trybie `sql`;
-- potwierdźcie działanie `disabled` bez zapisu;
-- sprawdźcie, że model nie jest wczytywany ponownie przy każdym żądaniu.
-
-Uruchomienie po napisaniu testów: `pytest tests/api`.
-Osobno wykonajcie rzeczywisty smoke kontenera z modelem i SQLite — opis w
-`docs/sprints/SPRINT_4.md`.
+Rzeczywiste uruchomienie kontenera z modelem `v0` opisują
+[instrukcja](../../docker/README.md) i [raport S4-3](../../docs/notes/results/sprint-4-container.md).
+Wspólny smoke test HTTP i niezależny odbiór Docker Engine pozostają w S4-4.

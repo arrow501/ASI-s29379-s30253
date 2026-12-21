@@ -20,8 +20,10 @@ Zaimplementowano:
 - odczyt konkretnej wersji z potwierdzenia artefaktu;
 - sprawdzenie sumy SHA-256 pakietu, Git SHA i fingerprintu danych przy starcie.
 
-Kolejne kroki obejmują:
-- kontener i końcowy smoke test.
+Identyfikator `request_id` w logu odpowiada `predictions.id` w trybie SQL.
+Istniejące bazy wymagają jawnej migracji przy zmianie schematu (`create_all` nie aktualizuje tabel).
+
+Uruchomienie kontenera opisano w [docker/README.md](../../../docker/README.md). Końcowy wspólny smoke test należy do S4-4.
 
 `/predict` wymaga `X-API-Key`, a `/healthz` pozostaje dostępne bez tokenu.
 
@@ -86,7 +88,7 @@ entity/project/artifact:vN
 ```
 
 Potwierdzenie pobrania zawiera też `requested_ref`. Jeśli podano konkretną wersję,
-np. `v0`, API odrzuci potwierdzenie z inną wersją w `artifact_ref`. Dla aliasów
+np. `v0`, pobieranie i API odrzucą wynik z inną wersją w `artifact_ref`. Dla aliasów
 takich jak `production` i `latest` API sprawdza zgodność nazwy artefaktu oraz
 podanego projektu i zespołu. Numer wersji odczytuje z `artifact_ref` bez łączenia
 z W&B. Potwierdzenie publikacji nie wymaga `requested_ref`.
@@ -120,7 +122,7 @@ Kolejność pierwszeństwa:
 | `MODEL_PACKAGE_PATH` | Wymagana, niepusta ścieżka lokalnego pakietu modelu |
 | `PERSISTENCE_MODE` | `disabled` albo `sql`; domyślnie `disabled` |
 | `DATABASE_URL` | Adres bazy wymagany dla konfiguracji `sql`; opcjonalny dla `disabled` |
-| `API_KEY` | Wymagany niepusty sekret w obu trybach persistence |
+| `API_KEY` | Wymagany przenośny token ASCII w obu trybach persistence; bez spacji i cudzysłowów |
 | `PORT` | Liczba całkowita od 1 do 65535; domyślnie 8000 |
 
 Pusty `DATABASE_URL=` oznacza brak wartości. Pusty `API_KEY` przerywa start.
@@ -151,7 +153,7 @@ nie konfigurujemy niezależnej, ręcznie wpisanej wersji.
 
 ## Uruchomienie
 
-Szablon znajduje się w `src/asi_project/api/.env.example`, a rzeczywisty `.env`
+Szablon znajduje się w `.env.example`, a rzeczywisty `.env`
 powinien znajdować się w katalogu repozytorium.
 
 W katalogu repozytorium uruchom:
@@ -162,7 +164,7 @@ python scripts/setup_api_env.py
 
 Skrypt tworzy `.env` z szablonu, jeśli go brakuje, i generuje losowy `API_KEY`,
 jeżeli pole jest puste lub nieobecne. Zachowuje pozostałe ustawienia i istniejący
-klucz. Zmienne środowiskowe mają pierwszeństwo. Aby zmienić lokalny klucz,
+klucz. Ujednolica zapis istniejącego przenośnego klucza do `API_KEY=wartość` bez cudzysłowów. Klucz może zawierać litery i cyfry ASCII oraz znaki `._~+/-` i końcowe `=`. Zmienne środowiskowe mają pierwszeństwo przy uruchomieniu lokalnym; kontener z `--env-file` korzysta z wartości w pliku. Aby zmienić lokalny klucz,
 wyczyść jego wartość w `.env`, uruchom skrypt ponownie i zrestartuj usługę.
 
 W `.env` ustaw rzeczywisty katalog wcześniej pobranego pakietu i wybrany port.
@@ -306,7 +308,8 @@ ale `"Technician"` i `"tehcnician"` są odrzucane.
 Kontrakt dopuszcza rekord z samymi brakami. Możliwość obliczenia takiej
 predykcji nie oznacza, że jej jakość będzie wystarczająca.
 
-Błędne wejście powoduje 422 bez wywołania modelu. Bezpośrednie użycie
+Niepoprawny JSON lub dane niespełniające schematu powodują 422 bez wywołania modelu.
+Body, którego nie można zdekodować (np. niepoprawne UTF-8), może zwrócić 400. Bezpośrednie użycie
 schematu poza HTTP zgłasza `ValidationError` Pydantic.
 
 ### Predykcja i odpowiedź
@@ -348,7 +351,7 @@ Invoke-RestMethod -Uri http://127.0.0.1:8000/predict -Method Post `
     -ContentType "application/json" -InFile request.json
 ```
 
-Poprawna predykcja zwraca 200, błędne wejście 422 bez wywołania modelu.
+Poprawna predykcja zwraca 200, błędne wejście 422 (lub 400 przy błędzie dekodowania) bez wywołania modelu.
 Błąd backendu lub niepoprawny wynik modelu zwraca 500 ze stałym JSON-em:
 
 ```json
@@ -371,7 +374,8 @@ repository.save_prediction(record)
 - `input_payload` — zwalidowane wejście przed normalizacją;
 - `prediction` — etykietę z poprawnej odpowiedzi modelu;
 - `probability_positive` — prawdopodobieństwo klasy pozytywnej;
-- `model_version` — konkretną wersję wczytanego modelu.
+- `model_version` — konkretną wersję wczytanego modelu;
+- `request_id` — identyfikator UUID przekazywany przez endpoint, opcjonalny dla bezpośrednich wywołań repository.
 
 Nie zapisujemy zamiast wejścia cech po imputacji, skalowaniu czy kodowaniu.
 Jawne `null`, `pdays=-1` i spacje w zwalidowanym tekście pozostają w payloadzie.
@@ -379,7 +383,9 @@ Rekord powstaje po sprawdzeniu poprawności wyniku modelu.
 
 `PredictionRepository` definiuje metodę `save_prediction` bez wartości zwrotnej.
 `DisabledPredictionRepository` implementuje ją bez zapisu, połączenia z bazą,
-plików i przechowywania rekordów w pamięci. Implementacja SQL nadaje UUID i czas UTC przy zapisie.
+plików i przechowywania rekordów w pamięci. Implementacja SQL używa przekazanego
+`request_id` jako `id` i zapisuje czas UTC. Dla bezpośredniego wywołania repository
+bez `request_id` generuje nowy UUID.
 
 Fabryka `create_repository` wybiera implementację podczas startu aplikacji.
 Obiekt jest przechowywany w `application.state.repository` i współdzielony
@@ -406,7 +412,7 @@ walidacja wejścia
 → HTTP 200
 ```
 
-Błędne wejście (422), błąd predykcji i niepoprawny wynik modelu (500)
+Błędne wejście (400/422), błąd predykcji i niepoprawny wynik modelu (500)
 nie wywołują zapisu. `/healthz` również nie zapisuje rekordu.
 
 Zgłoszony przez repository `PersistenceError` powoduje HTTP 503:
@@ -450,8 +456,9 @@ Przykład udanej predykcji:
 Sukces pojawia się po zakończeniu zapisu (commit w trybie `sql`). Błąd modelu
 (500) ma status `prediction_failed`, a błąd zapisu (503 lub nieoczekiwany 500)
 `persistence_failed`. Błędy mają severity `ERROR`. Żądania odrzucone przed
-predykcją (401, 422) i healthcheck nie tworzą zdarzenia predykcji.
-Czas obejmuje predykcję i zapis; identyfikator służy do rozróżnienia zdarzeń.
+predykcją (400, 401, 422) i healthcheck nie tworzą zdarzenia predykcji.
+Czas obejmuje predykcję i zapis; w trybie SQL `request_id` odpowiada `predictions.id`
+po zatwierdzeniu transakcji.
 Log nie zawiera payloadu, nagłówków, sekretów ani treści wyjątków.
 Uvicorn może dodatkowo emitować własne access logi.
 
@@ -500,8 +507,9 @@ kolejny poprawny zapis i zamknięcie repository.
 
 CI sprawdza również instalację i współpracę bibliotek HTTP oraz SQLite w testach pre-flight.
 Testy nie wymagają W&B online, treningu AutoGluona ani produkcyjnego artefaktu.
-Testy jednostkowe nie zastępują późniejszego smoke testu rzeczywistego
-modelu w kontenerze z SQLite.
+Odbiór rzeczywistego modelu w kontenerze na Podman opisano w
+[raporcie S4-3](../../../docs/notes/results/sprint-4-container.md); wspólny smoke i odbiór
+Docker Engine należą do S4-4.
 
 ## Kolejne sprinty
 

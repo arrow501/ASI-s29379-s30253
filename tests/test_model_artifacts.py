@@ -165,3 +165,22 @@ def test_download_can_be_retried_after_receipt_write_failure(
     assert len(predict_model_package(model, metadata, raw)) == len(raw)
     assert len(downloads) == 2
     assert not list(tmp_path.glob(".model-download-*"))
+
+
+@pytest.mark.parametrize("requested", ["team/project/model:v7", "other/model:production"])
+def test_mismatched_download_reference_rejected_before_loading(
+    tmp_path, monkeypatch, online_settings, requested
+):
+    artifact = Mock(entity="team", project="project", version="v8")
+    artifact.name = "model:v8"
+    sdk = Mock()
+    sdk.Api.return_value.artifact.return_value = artifact
+    monkeypatch.setitem(sys.modules, "wandb", sdk)
+    loader = Mock()
+    monkeypatch.setattr(model_artifacts, "load_model_package", loader)
+    destination = tmp_path / "downloaded"
+    with pytest.raises(ValueError, match="requested_ref"):
+        model_artifacts.download_model_package(requested, destination, online_settings)
+    artifact.download.assert_not_called()
+    loader.assert_not_called()
+    assert not destination.exists()

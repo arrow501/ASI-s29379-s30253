@@ -5,7 +5,6 @@ import logging
 import sys
 from datetime import UTC, datetime
 from time import perf_counter
-from uuid import uuid4
 
 from asi_project.api.schemas import PredictionResponse
 
@@ -22,6 +21,7 @@ def create_prediction_logger() -> logging.Logger:
 def log_prediction(
     logger: logging.Logger,
     *,
+    request_id: str,
     started: float,
     model_version: str,
     persistence: str,
@@ -34,7 +34,7 @@ def log_prediction(
         "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "severity": "INFO" if success else "ERROR",
         "event": "prediction",
-        "request_id": str(uuid4()),
+        "request_id": request_id,
         "model_version": model_version,
         "persistence": persistence,
         "status": status,

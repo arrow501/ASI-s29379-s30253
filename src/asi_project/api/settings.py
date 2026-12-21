@@ -1,10 +1,22 @@
 """Wspólna konfiguracja API pobierana z argumentów, środowiska i pliku .env."""
 
+import re
 from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def validate_api_key(value: str) -> str:
+    """Klucz przenośny między nagłówkiem HTTP, dotenv i env-file kontenera."""
+    if not value.strip():
+        raise ValueError("API_KEY must not be blank.")
+    if not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", value):
+        raise ValueError(
+            "API_KEY must be an unquoted ASCII token without whitespace (run setup_api_env.py)."
+        )
+    return value
 
 
 class ApiSettings(BaseSettings):
@@ -57,8 +69,7 @@ class ApiSettings(BaseSettings):
     @field_validator("api_key")
     @classmethod
     def require_api_key(cls, value: SecretStr) -> SecretStr:
-        if not value.get_secret_value().strip():
-            raise ValueError("API_KEY must not be blank.")
+        validate_api_key(value.get_secret_value())
         return value
 
     @field_validator("port", mode="before")
