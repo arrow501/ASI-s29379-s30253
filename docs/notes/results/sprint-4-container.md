@@ -66,3 +66,20 @@ Obraz `localhost/asi-api:s4-final` / `localhost/asi-api:s4`, ID
 - Obraz uruchomiony jako UID 10001, pip check OK, bez zbędnych zależności, `.env`, bazy SQLite i sekretów API/W&B w konfiguracji obrazu.
 
 Weryfikacja komponentu na aktualnym kodzie zakończona. Odbiór Docker Engine, wspólny smoke i CI po scaleniu pozostają w S4-4.
+
+## Przebieg z nowym modelem
+
+W osobnym checkoutcie `3b24fa0` wytrenowano baseline na pełnych danych w protokole
+holdout. Pakiet (6254 B) opublikowano w osobnej kolekcji testowej jako
+`bank-marketing-s4-review-20261221-629053bd:v0` ([run W&B](https://wandb.ai/wnukdominika-polish-japanese-academy-of-information-tec/ASI-s29379-s30253/runs/rn27t4pq)).
+Ponowne pobranie zachowało SHA-256 `999015c96e665f115d6cfdfe19db5528dbd0e730046f2c7f4dc6d27f9c46bf9e`;
+smoke pięciu predykcji przeszedł. Kontener z zamontowanym pakietem zwrócił `no`,
+0,030861414843766345, zgodnie z predykcją lokalną dla przykładu z instrukcji Docker.
+Tryby `sql` i `disabled`, odrzucenie złego klucza i zachowanie dwóch rekordów po
+odtworzeniu kontenera przeszły. Build z tym pakietem w miejscu produkcyjnego
+został odrzucony przez kontrolę dokładnego refu.
+
+Potwierdzenie pobrania ma uprawnienia `0600`. Przy montowaniu pakietu na rootless
+Podman sprawdzono `--userns=keep-id:uid=10001,gid=10001`, dzięki czemu proces
+kontenera zachował UID 10001 i odczytał plik bez zmiany jego uprawnień.
+Produkcji i aliasu `production` nie modyfikowano.

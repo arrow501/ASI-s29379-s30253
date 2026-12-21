@@ -1,39 +1,67 @@
-# ADR-3: Dostarczenie modelu do obrazu API
+# ADR-3: Dostarczenie modelu, konfiguracja i stan usługi
 
 - **Status:** proponowany
-- **Sprint:** S4
-- **Autor:** Arrow (s29379)
-- **Recenzent:** Anton (s30253)
+- **Sprint:** S4, rozwijany w S5 i S6
+- **Autor:** Arrow (`arrow501`, s29379)
+- **Recenzent:** Anton (`sanderJa`, s30253)
 
 ## Kontekst
 
-API wymaga konkretnej wersji modelu wraz z metadanymi i potwierdzeniem artefaktu. Obraz będzie używany lokalnie, w Compose i później w Cloud Run.
+Model wybrany w [ADR-2](0002-wybor-modelu.md) jest dostępny jako wersjonowany
+artefakt W&B. Chcemy uruchamiać tę samą wersję API lokalnie, w Compose i docelowo
+w Cloud Run, z przewidywalnym wynikiem predykcji i prostym wdrożeniem.
+Trzeba ustalić, kiedy dostarczamy model oraz gdzie przechowujemy konfigurację,
+sekrety i dane powstające podczas działania usługi.
 
-## Rozważone opcje
+## Decyzja (S4)
 
-1. Wbudowanie pakietu pobranego na hoście w obraz.
-2. Dostarczenie pakietu przez zamontowany katalog lub pobranie przy starcie.
+Pakiet `bank-marketing-model:v0` pobieramy na hoście przed buildem i umieszczamy
+w obrazie API wraz z potwierdzeniem pobrania. Build sprawdza dokładny ref, sumę
+SHA-256 pakietu i możliwość wczytania modelu. Przy starcie API ponownie sprawdza
+integralność i wczytuje model do pamięci. Usługa może działać bez połączenia z W&B
+i bez poświadczeń do rejestru. Wersja zwracana przez API i zapisywana w bazie wynika
+z potwierdzenia artefaktu.
 
-## Decyzja
-
-Wbudowujemy `bank-marketing-model:v0` wraz z potwierdzeniem. Build i start sprawdzają integralność pakietu; runtime nie potrzebuje dostępu do W&B.
-
-| Wielkość | Wartość | Źródło |
+| Pomiar | Wynik | Źródło |
 | --- | ---: | --- |
-| Rozmiar pakietu | 6406 B | [Raport S3](../notes/results/sprint-3-production.json) |
-| Największa próbka pamięci SQL | 141,8 MB | [Odbiór S4-3](../notes/results/sprint-4-container.md) |
-| Sprawdzony limit | 512 MiB | Odbiór S4-3 |
+| Rozmiar pakietu | 6406 B | [Publikacja S3](../notes/results/sprint-3-production.json) |
+| Pamięć kontenera po obciążeniu | 141,8 MB | [Odbiór S4-3](../notes/results/sprint-4-container.md) |
+| Sprawdzony limit pamięci | 512 MiB | Odbiór S4-3 |
 
-## Odrzucone alternatywy
+Pakiet jest niewielki, więc koszt umieszczenia go w obrazie jest pomijalny w praktyce.
+Obraz wiąże wersję kodu z wersją modelu, co upraszcza odtworzenie wdrożenia i powrót
+do poprzedniej wersji. Wynik pomiaru pamięci obejmuje cały proces API z bibliotekami
+i bazą SQLite podczas testu lokalnego.
 
-Mount modelu ułatwia częste eksperymenty, ale wymaga dostarczenia plików osobno w środowisku docelowym. Pobieranie przy starcie wymaga dostępu sieciowego i osobnych poświadczeń. Mały pakiet nie uzasadnia tej dodatkowej zależności.
+Konfigurację usługi i klucz API przekazujemy przy uruchomieniu. W trybie `sql` baza
+SQLite znajduje się na osobnym wolumenie, dzięki czemu wymiana kontenera zachowuje
+historię predykcji. Tryb `disabled` pozwala uruchomić usługę bez zapisu.
 
-## Konsekwencje
+## Alternatywy
 
-Zmiana modelu wymaga ponownego builda i oznaczenia obrazu. `MODEL_PACKAGE_PATH` umożliwia lokalne wskazanie innego pakietu. SQLite pozostaje na wolumenie, a konfiguracja i klucz są przekazywane w runtime. W S5 dostosujemy persistence do Postgresa; w S6 zweryfikujemy ustawienia Cloud Run i dostęp do sekretów.
+- **Pakiet montowany z zewnątrz.** Przydatny przy eksperymentach i częstej wymianie
+  modelu. Wymaga osobnego dostarczenia pakietu i potwierdzenia oraz zapewnienia
+  ich odczytu przez użytkownika kontenera. Zachowujemy tę możliwość przez
+  `MODEL_PACKAGE_PATH` do lokalnych testów.
+- **Pobieranie przy starcie usługi.** Ułatwia zmianę modelu bez przebudowy obrazu,
+  ale uzależnia start od dostępności W&B, sieci i poświadczeń. Przy obecnym rozmiarze
+  pakietu dodatkowa złożoność wdrożenia jest trudna do uzasadnienia.
+
+## Konsekwencje i dalsze decyzje
+
+Wydanie nowego modelu wymaga aktualizacji przypiętego refu w Dockerfile, pobrania
+pakietu, ponownego builda i oznaczenia obrazu. Jeżeli wymiana modeli stanie się
+częsta, warto przenieść ref do jawnego argumentu builda, zachowując kontrolę jego
+zgodności z potwierdzeniem. Pełny przebieg z nowym modelem potwierdził możliwość
+podmiany pakietu w runtime oraz odrzucenie innego refu podczas builda.
+
+W S5 ustalimy sposób dostarczania konfiguracji poszczególnym usługom Compose,
+przechowywania stanu w Postgresie oraz inicjalizacji i migracji schematu. W S6
+uzupełnimy decyzję o zarządzanie sekretami, trwałością danych i wdrożeniem w Cloud Run.
+Szczegóły uruchomienia lokalnego opisuje [instrukcja kontenera](../../docker/README.md).
 
 ## Historia
 
 | Data | Zmiana |
 | --- | --- |
-| 2026-12-21 | Propozycja po teście kontenera |
+| 2026-12-21 | Propozycja po odbiorze kontenera i teście wymiany modelu |
