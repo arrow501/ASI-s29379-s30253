@@ -20,7 +20,7 @@ from asi_project.data import normalize_input
 from asi_project.metrics import compute_metrics
 from asi_project.model import build_baseline_pipeline
 from asi_project.model_package import predict_model_package, save_model_package
-from asi_project.provenance import data_fingerprint
+from asi_project.provenance import artifact_inventory, data_fingerprint
 
 ARTIFACT_REF = "test-team/test-project/bank-marketing-model:v7"
 
@@ -69,27 +69,10 @@ def metadata(project_config):
     }
 
 
-def write_receipt(package_dir, metadata):
-    """Zapisuje testowe potwierdzenie pasujące do wskazanych metadanych."""
-    receipt_path = package_dir.parent / f"{package_dir.name}.wandb.json"
-    receipt_path.write_text(
-        json.dumps(
-            {
-                "artifact_ref": ARTIFACT_REF,
-                "git_sha": metadata["git_sha"],
-                "data_fingerprint": metadata["data_fingerprint"],
-            }
-        ),
-        encoding="utf-8",
-    )
-
-
 @pytest.fixture
-def api_model(tmp_path, monkeypatch, metadata):
+def api_model(make_api_package, monkeypatch, metadata):
     """Podstawia wyłącznie loader; predykcja nadal używa rzeczywistej funkcji S3."""
-    package_dir = tmp_path / "model-package"
-    package_dir.mkdir()
-    write_receipt(package_dir, metadata)
+    package_dir, _, _ = make_api_package(ARTIFACT_REF, metadata)
     model = Mock()
     model.classes_ = np.array([0, 1])
     model.predict_proba.side_effect = lambda frame: np.tile([0.82, 0.18], (len(frame), 1))
@@ -367,7 +350,13 @@ def test_real_package_prediction_matches_common_loader_without_refit(
     }
     package_dir = tmp_path / "real-package"
     save_model_package(model, metadata, package_dir)
-    write_receipt(package_dir, metadata)
+    receipt = {
+        "artifact_ref": ARTIFACT_REF,
+        "git_sha": metadata["git_sha"],
+        "data_fingerprint": metadata["data_fingerprint"],
+        "package_sha256": artifact_inventory(package_dir)["sha256"],
+    }
+    (tmp_path / "real-package.wandb.json").write_text(json.dumps(receipt), encoding="utf-8")
     payload = dict(request_data, job=" technician ", pdays=-1)
     expected = predict_model_package(model, metadata, pd.DataFrame([payload])).iloc[0]
     fit = Mock(side_effect=AssertionError("Requests must not train."))

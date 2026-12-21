@@ -1,6 +1,5 @@
 """Źródła konfiguracji API, walidacja, sekrety i port uruchomienia serwera."""
 
-import json
 from importlib import import_module
 from pathlib import Path
 from unittest.mock import Mock
@@ -21,15 +20,9 @@ def api_cli():
 
 
 @pytest.fixture
-def startup_package(tmp_path, monkeypatch):
+def startup_package(make_api_package, monkeypatch):
     """Przygotowuje zgodny pakiet zastępczy bez treningu ani dostępu do sieci."""
-    package_dir = tmp_path / "model-package"
-    package_dir.mkdir()
-    metadata = {"git_sha": "a" * 40, "data_fingerprint": "b" * 64}
-    receipt_path = tmp_path / "model-package.wandb.json"
-    receipt_path.write_text(
-        json.dumps({"artifact_ref": "team/project/model:v1", **metadata}), encoding="utf-8"
-    )
+    package_dir, _, metadata = make_api_package("team/project/model:v1")
     loader = Mock(return_value=(object(), metadata))
     monkeypatch.setattr(api_module, "load_model_package", loader)
     return package_dir, loader

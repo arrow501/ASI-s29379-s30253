@@ -62,15 +62,9 @@ def request_data():
 
 
 @pytest.fixture
-def api_bundle(tmp_path, monkeypatch):
+def api_bundle(make_api_package, monkeypatch):
     """Podstawia model i predykcję, aby badać wyłącznie granicę HTTP/persistence."""
-    package_dir = tmp_path / "model-package"
-    package_dir.mkdir()
-    metadata = {"git_sha": "a" * 40, "data_fingerprint": "b" * 64}
-    receipt_path = tmp_path / "model-package.wandb.json"
-    receipt_path.write_text(
-        json.dumps({"artifact_ref": ARTIFACT_REF, **metadata}), encoding="utf-8"
-    )
+    package_dir, _, metadata = make_api_package(ARTIFACT_REF)
     loader = Mock(return_value=(object(), metadata))
     predictor = Mock(
         return_value=pd.DataFrame({"prediction": ["yes"], "probability_positive": [0.18]})

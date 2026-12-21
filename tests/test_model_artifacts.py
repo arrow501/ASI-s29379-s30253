@@ -1,20 +1,101 @@
-"""Ponawianie pobierania pakietu po awarii zapisu potwierdzenia W&B."""
+"""Integralność publikowanego i pobieranego pakietu oraz obsługa błędów W&B."""
 
 import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
 from asi_project import model_artifacts
 from asi_project.model_package import load_model_package, predict_model_package
 from asi_project.pipelines.experiments import artifacts
+from asi_project.provenance import artifact_inventory
+
+
+@pytest.fixture
+def online_settings(monkeypatch):
+    for key in ("WANDB_MODE", "WANDB_ENTITY", "WANDB_PROJECT"):
+        monkeypatch.delenv(key, raising=False)
+    return {"mode": "online", "entity": "team", "project": "project"}
+
+
+def test_publish_and_download_share_checksum(saved_package, tmp_path, monkeypatch, online_settings):
+    source, _ = saved_package
+    expected = artifact_inventory(source)["sha256"]
+    wandb = MagicMock()
+    monkeypatch.setitem(sys.modules, "wandb", wandb)
+    run = wandb.init.return_value.__enter__.return_value
+    uploaded = run.log_artifact.return_value
+    uploaded.entity, uploaded.project = "team", "project"
+    uploaded.name, uploaded.version = "model:v7", "v7"
+    receipt = model_artifacts.publish_model_package(
+        source, online_settings, artifact_name="model", production=True
+    )
+    uploaded.metadata = wandb.Artifact.call_args.kwargs["metadata"]
+    assert uploaded.metadata["package_sha256"] == receipt["package_sha256"] == expected
+    assert artifacts.read_json(source.with_suffix(".wandb.json")) == receipt
+
+    wandb.Api.return_value.artifact.return_value = uploaded
+    uploaded.download.side_effect = lambda *, root: shutil.copytree(source, root)
+    destination, downloaded = model_artifacts.download_model_package(
+        "team/project/model:production", tmp_path / "relocated", online_settings
+    )
+    assert downloaded["artifact_ref"] == receipt["artifact_ref"] == "team/project/model:v7"
+    assert downloaded["package_sha256"] == expected
+    assert artifacts.read_json(destination.with_suffix(".wandb.json")) == downloaded
+
+
+@pytest.mark.parametrize("metadata", [{}, {"package_sha256": "0" * 64}])
+def test_unverified_download_never_loads_or_installs_package(
+    saved_package, tmp_path, monkeypatch, online_settings, metadata
+):
+    source, _ = saved_package
+    destination = tmp_path / "downloaded"
+    artifact = SimpleNamespace(
+        entity="team",
+        project="project",
+        name="model:v0",
+        version="v0",
+        metadata=metadata,
+        download=lambda *, root: shutil.copytree(source, root),
+    )
+    wandb = Mock()
+    wandb.Api.return_value.artifact.return_value = artifact
+    monkeypatch.setitem(sys.modules, "wandb", wandb)
+    loader = Mock()
+    monkeypatch.setattr(model_artifacts, "load_model_package", loader)
+    with pytest.raises(ValueError, match="package_sha256|checksum mismatch"):
+        model_artifacts.download_model_package(
+            "team/project/model:production", destination, online_settings
+        )
+    loader.assert_not_called()
+    assert not destination.exists()
+    assert not destination.with_suffix(".wandb.json").exists()
+    assert not list(tmp_path.glob(".model-download-*"))
+
+
+def test_legacy_production_requires_checksum_from_s3_report(repo_root, tmp_path, monkeypatch):
+    report = artifacts.read_json(repo_root / "docs/notes/results/sprint-3-production.json")
+    ref = report["artifact_ref"]
+    expected = report["artifact"]["sha256"]
+    inventory = Mock(return_value=report["artifact"])
+    monkeypatch.setattr(model_artifacts, "artifact_inventory", inventory)
+    assert model_artifacts.verify_package_checksum(tmp_path, ref, {}) == expected
+    inventory.assert_called_once_with(tmp_path)
+    with pytest.raises(ValueError, match="package_sha256"):
+        model_artifacts.verify_package_checksum(tmp_path, report["requested_ref"], {})
+    with pytest.raises(ValueError, match="conflicts"):
+        model_artifacts.verify_package_checksum(tmp_path, ref, {"package_sha256": "0" * 64})
+    inventory.return_value = {"sha256": "0" * 64}
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        model_artifacts.verify_package_checksum(tmp_path, ref, {})
 
 
 @pytest.mark.parametrize("existing_receipt", [False, True])
 def test_download_can_be_retried_after_receipt_write_failure(
-    saved_package, tmp_path, monkeypatch, existing_receipt
+    saved_package, tmp_path, monkeypatch, existing_receipt, online_settings
 ):
     source, raw = saved_package
     destination = tmp_path / "downloaded"
@@ -30,7 +111,12 @@ def test_download_can_be_retried_after_receipt_write_failure(
         return root
 
     artifact = SimpleNamespace(
-        entity="team", project="project", name="model:v7", version="v7", download=download
+        entity="team",
+        project="project",
+        name="model:v7",
+        version="v7",
+        download=download,
+        metadata={"package_sha256": artifact_inventory(source)["sha256"]},
     )
 
     def get_artifact(ref, *, type):
@@ -42,9 +128,6 @@ def test_download_can_be_retried_after_receipt_write_failure(
         "wandb",
         SimpleNamespace(Api=lambda **kwargs: SimpleNamespace(artifact=get_artifact)),
     )
-    for key in ("WANDB_MODE", "WANDB_ENTITY", "WANDB_PROJECT"):
-        monkeypatch.delenv(key, raising=False)
-    settings = {"mode": "online", "entity": "team", "project": "project"}
     original_replace = artifacts.os.replace
     failed = False
 
@@ -59,7 +142,7 @@ def test_download_can_be_retried_after_receipt_write_failure(
     monkeypatch.setattr(artifacts.os, "replace", fail_receipt_replace_once)
     with pytest.raises(OSError, match="receipt write failed"):
         model_artifacts.download_model_package(
-            "team/project/model:production", destination, settings
+            "team/project/model:production", destination, online_settings
         )
 
     assert not destination.exists()
@@ -72,7 +155,7 @@ def test_download_can_be_retried_after_receipt_write_failure(
     assert source.is_dir()
 
     package_dir, receipt = model_artifacts.download_model_package(
-        "team/project/model:production", destination, settings
+        "team/project/model:production", destination, online_settings
     )
 
     assert package_dir == destination.resolve()
