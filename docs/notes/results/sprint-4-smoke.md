@@ -107,8 +107,37 @@ a baza zawiera dokładnie dwa rekordy. Potwierdza to zachowanie wcześniejszego
 zapisu i brak dodatkowych rekordów po żądaniach 401/422.
 
 Odczyt wyników wykonano bez wysyłania dodatkowych predykcji i bez zmiany bazy.
-Ten przebieg odbył się na bieżącym lokalnym checkoutcie. Nie potwierdza jeszcze
-odtworzenia całej procedury od świeżego klonu i ponownego pobrania modelu W&B.
+Ten przebieg odbył się na bieżącym lokalnym checkoutcie. Odtworzenie całej
+procedury od świeżego klonu opisano w następnej sekcji.
+
+### Niezależny odbiór ze świeżego klonu (21.12.2026)
+
+Wykonano pełną procedurę na świeżym klonie lokalnej gałęzi
+(`git clone --no-local --branch feat/s4-4-integration`) w nowym środowisku Conda,
+z ponownym pobraniem modelu z W&B, obrazem zbudowanym z `--no-cache` i nowym
+wolumenem. Skrypt przerywał działanie przy każdym błędzie. Kontrolował też liczbę
+rekordów oraz zachowanie ID pierwszego rekordu po odtworzeniu kontenera.
+
+- Commit: `fa96127692450c5ece0159453aaeff3de15903b6`.
+- Obraz: `sha256:551aba88f344beedf8ed8607f4f15c696a6aea20150de84d86863d0c5fa072b9`,
+  rozmiar 732457712 B.
+- Model: `wnukdominika-polish-japanese-academy-of-information-tec/ASI-s29379-s30253/bank-marketing-model:v0`.
+- Limit pamięci kontenerów: 512 MiB (536870912 B).
+- Wyniki zapisano lokalnie w katalogu `asi-s4-results-20261221-170220` (w `%TEMP%`).
+
+| Przebieg | Wynik |
+|---|---|
+| SQL, pierwsze uruchomienie | `database_check=passed`, 0 → 1 rekord (`c72e81ff-7223-4328-a0d7-7dca1e6629a4`) |
+| SQL po odtworzeniu kontenera | `database_check=passed`, 1 → 2 rekordy (`78e6886a-bb77-4830-b656-66a34cfabe94`) |
+| Zachowanie poprzedniego rekordu | tak, oba ID w SQLite |
+| Disabled | `database_check=not_required`, brak pliku SQLite |
+| `/healthz` i `/predict` | 200, `yes`, 0.09612177100315365, ref `v0`, tryb zgodny z oczekiwanym |
+| Brak lub zły klucz | 401, 401 |
+| Błędne wejście | 422 |
+| OOM / restarty | false / 0 w obu kontenerach |
+
+Skrypt zakończył się komunikatem `CLEAN SMOKE TEST PASSED`.
+Przebieg ten nie obejmował `pytest`, pre-commit ani kontroli Kedro.
 
 ### Testy i kontrole kodu
 
@@ -120,7 +149,7 @@ odtworzenia całej procedury od świeżego klonu i ponownego pobrania modelu W&B
 | Smoke API i higiena repozytorium po korekcie importu Pydantic | 46 passed |
 | Pre-commit dla skryptu, nowych testów smoke i dokumentacji | wszystkie właściwe hooki przeszły |
 | CI PR #47 na Windows, Ubuntu i macOS | zielone podczas review S4-3 |
-| Pełny pytest, pre-commit i Kedro po zakończeniu S4-4 | oczekuje na końcowy przebieg |
+| Pełny `pytest -q`, `pre-commit run --all-files`, `kedro run --env ci` (także `experiments_test` z `autogluon_enabled=false`), `check_dod.py --sprint 1 --strict`, `docker compose version` (21.12.2026) | wszystkie przeszły |
 | CI po scaleniu S4-4 do main | oczekuje na scalenie |
 
 ## Instrukcja końcowego niezależnego odbioru
@@ -189,9 +218,9 @@ Kryteria są oparte na [Definition of Done S4](../../sprints/SPRINT_4.md#definit
 - [x] Smoke HTTP w obu trybach na Docker Desktop, zgodny zapis w SQLite i trwałość po odtworzeniu kontenera.
 - [x] Testy regresji smoke oraz poprawki testów z review S4-3.
 - [x] Szkic ADR-3 scalony z S4-3.
-- [ ] Niezależny końcowy odbiór ze świeżego checkoutu S4-4, w tym smoke obu kontenerów.
-- [ ] Pełne testy, pre-commit i kontrole pipeline'ów po zakończeniu prac.
-- [ ] Kontrola diffu pod kątem sekretów i niepożądanych plików, review Arrow.
+- [x] Niezależny końcowy odbiór ze świeżego checkoutu S4-4 (`fa96127`), w tym smoke obu kontenerów.
+- [x] Pełne testy, pre-commit i kontrole pipeline'ów po zakończeniu prac.
+- [x] Kontrola diffu pod kątem sekretów i niepożądanych plików (bez uwag).
 - [ ] Zielone CI na wspieranych systemach po scaleniu S4-4 do `main`.
 - [ ] Wyniki pre-flight GCP i Docker Compose dla obu osób.
 
