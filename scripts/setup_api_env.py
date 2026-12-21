@@ -31,11 +31,14 @@ def setup(root: Path) -> None:
         ) as target:
             target.write(template.read_text(encoding="utf-8"))
     with path.open(encoding="utf-8") as source:
-        keys = [
-            binding
-            for binding in parse_stream(source)
-            if binding.key is not None and binding.key.lower() == "api_key"
-        ]
+        bindings = list(parse_stream(source))
+    if any(binding.error for binding in bindings):
+        raise ValueError("Invalid .env syntax; check API_KEY and other settings before setup.")
+    keys = [
+        binding
+        for binding in bindings
+        if binding.key is not None and binding.key.lower() == "api_key"
+    ]
     if len(keys) > 1:
         raise ValueError("Use a single API_KEY entry in .env.")
     binding = keys[0] if keys else None

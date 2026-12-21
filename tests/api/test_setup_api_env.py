@@ -81,6 +81,7 @@ def test_setup_normalizes_dotenv_to_literal_container_value(tmp_path, repo_root,
         "API_KEY=' embedded space '\n",
         "API_KEY=${OTHER_TOKEN}\n",
         "API_KEY=żółw\n",
+        "API_KEY='unclosed\n",
     ],
 )
 def test_setup_rejects_ambiguous_or_nonportable_key(tmp_path, repo_root, entry):

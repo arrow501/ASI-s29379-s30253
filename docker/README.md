@@ -50,4 +50,4 @@ docker stats --no-stream asi-s4-api
 
 Porównaj `id` w SQLite z `request_id` w logu. Usuń kontener poleceniem `docker rm -f asi-s4-api`, uruchom ponownie tę samą komendę SQL i sprawdź poprzedni rekord oraz zapisz kolejny. Przy zmianie schematu tabeli potrzebna będzie migracja. Po odbiorze można usunąć dedykowane kontenery i wolumen (`docker rm -f asi-s4-api asi-s4-disabled`, następnie `docker volume rm asi-s4-db`), jeśli dane testowe nie są już potrzebne.
 
-Wyniki pomiarów lokalnych zapisano w [notatce S4-3](../docs/notes/results/sprint-4-container.md). W S5 obraz API zostanie użyty z UI i Postgres przez Compose, a docelowym środowiskiem jest `linux/amd64`.
+Wyniki pomiarów lokalnych zapisano w [notatce S4-3](../docs/notes/results/sprint-4-container.md). W S5 rozszerzymy listę dozwolonych plików w `.dockerignore` dla obrazu UI. Obraz API zostanie użyty z UI i Postgres przez Compose, a docelowym środowiskiem jest `linux/amd64`.

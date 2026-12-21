@@ -18,3 +18,23 @@ Pomiary `podman stats --no-stream`, jednostki dziesiętne zgodne z wyjściem nar
 Oba tryby zwróciły 200 oraz prawidłowy ref. Wyniki porównano z predykcją bezpośrednio na hoście: `no`, 0,03388418255047166 oraz po odtworzeniu kontenera `no`, 0,04131038990208636. Brak i zły klucz zwracały 401, błędny payload 422, bez dodatkowych rekordów. Odczyt SQLite potwierdził wartości oraz zgodność `id` z logiem `request_id`. Nowy wolumen działał z UID 10001; poprzedni rekord zachował się po usunięciu kontenera.
 
 Własna weryfikacja komponentu na Podman zakończyła się sukcesem. Odbiór na rzeczywistym Docker Engine i wspólny smoke test pozostają do wykonania przez integratora w #34. Compose na hoście Arrow nie jest jeszcze dostępny (#36).
+
+## Ponowny odbiór po review
+
+Czysty checkout ze spacją w ścieżce, ponowne pobranie `v0`, setup `.env` oraz build obrazu po korekcie kontekstu i kluczy (`8248b8a`, obraz `84c060d6e6e11271634d78ea33effe51835430c75ce582a764892c9e184f89c5`).
+
+| Sprawdzenie | Wynik |
+| --- | --- |
+| 96 równoległych predykcji, 12 wątków | 96 × 200, zgodność z predykcją lokalną, 96 unikalnych ID w bazie i logach |
+| 37 błędnych żądań (401/422, w tym podwójny nagłówek) | Brak dodatkowych rekordów i logów predykcji |
+| Wymuszony błąd zapisu | 503, brak rekordu, kolejny zapis OK |
+| Usunięcie kontenera i ponowny zapis | 98 zachowanych rekordów |
+| Pamięć po obciążeniu / po odtworzeniu | 140,4 MB / 138,5 MB, limit 512 MiB |
+| Ponowny test disabled / sql | 120,9 MB / 137,7 MB po predykcji, poprawna trwałość |
+| Błędna suma pakietu (zmiana jednego bajtu) | Build odrzucony |
+| Kontekst builda z syntetycznymi plikami | Po korekcie wykluczono surowe dane, dodatkowe modele, klucze i pliki konfiguracji |
+| Klucz w cudzysłowie w `.env` | Setup zachował wartość, usunął cudzysłowy; HTTP 200 na kontenerze |
+| Klucz powłoki różny od `.env` | `--env-file` używa klucza z pliku; jawne `-e API_KEY` nadpisuje go |
+| Pusty, biały, cytowany lub zawierający spację klucz runtime | Start odrzucony bez ujawnienia wartości |
+
+Pomiary dotyczą obrazu z poprawką. Test Docker Engine pozostaje częścią niezależnego odbioru.
