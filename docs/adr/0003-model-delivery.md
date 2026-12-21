@@ -1,6 +1,6 @@
 # ADR-3: Dostarczenie modelu, konfiguracja i stan usługi
 
-- **Status:** proponowany
+- **Status:** przyjęty w zakresie S4 (21.12.2026)
 - **Sprint:** S4, rozwijany w S5 i S6
 - **Autor:** Arrow (`arrow501`, s29379)
 - **Recenzent:** Anton (`sanderJa`, s30253)
@@ -65,3 +65,4 @@ Szczegóły uruchomienia lokalnego opisuje [instrukcja kontenera](../../docker/R
 | Data | Zmiana |
 | --- | --- |
 | 2026-12-21 | Propozycja po odbiorze kontenera i teście wymiany modelu |
+| 2026-12-21 | Akceptacja decyzji S4 po review Antona i weryfikacji na Docker Desktop. Dalsze decyzje pozostają w zakresie S5–S6. |

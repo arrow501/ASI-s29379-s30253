@@ -7,9 +7,9 @@ i jego konsekwencje. W projekcie powstają dokładnie trzy ADR-y.
 |---|---|---|
 | [ADR-1](0001-gdzie-zyje-przetwarzanie.md) | S2 | Gdzie żyje przetwarzanie: input normalization, training-only filtering, model preprocessing |
 | [ADR-2](0002-wybor-modelu.md) | S3 | Wybór modelu produkcyjnego i jego postać jako artefaktu |
-| [ADR-3 (propozycja)](0003-model-delivery.md) | S4 → S5 → S6 | Jak model trafia do usługi; stan i konfiguracja systemu; sekrety, cloud persistence i deployment |
+| [ADR-3 (przyjęty w zakresie S4)](0003-model-delivery.md) | S4 → S5 → S6 | Jak model trafia do usługi; stan i konfiguracja systemu; sekrety, cloud persistence i deployment |
 
-ADR-3 powstaje stopniowo: szkic w Sprincie 4 (jak model trafia do usługi i obrazu),
+ADR-3 powstaje stopniowo: przyjęta decyzja w Sprincie 4 (jak model trafia do usługi i obrazu),
 uzupełnienie w Sprincie 5 (stan, persistence i konfiguracja w lokalnym systemie
 wielousługowym), finalizacja w Sprincie 6 (sekrety, cloud persistence, deployment).
 
