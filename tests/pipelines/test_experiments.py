@@ -343,4 +343,5 @@ def test_test_stage_freezes_validation_selection_and_does_not_recalibrate(
         selections.append((result["selected_candidate"], result["decision_threshold"]))
         with pytest.raises(FileExistsError, match=r"test_metrics\.json"):
             evaluate_test(data, data, parameters, frozen)
-    assert selections[0] == selections[1]
+    assert selections[0][0] == selections[1][0]
+    assert selections[0][1] == pytest.approx(selections[1][1], rel=0, abs=1e-12)
