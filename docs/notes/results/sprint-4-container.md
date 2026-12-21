@@ -38,3 +38,15 @@ Czysty checkout ze spacją w ścieżce, ponowne pobranie `v0`, setup `.env` oraz
 | Pusty, biały, cytowany lub zawierający spację klucz runtime | Start odrzucony bez ujawnienia wartości |
 
 Pomiary dotyczą obrazu z poprawką. Test Docker Engine pozostaje częścią niezależnego odbioru.
+
+## Odbiór połączenia HTTP i sieci kontenerowej
+
+Obraz po korekcie OpenAPI (`af2ac48`, ID `e0987b0ca792328dc3bb7be29423ad1cf51589998340d4ccfabd2ca47048a8d5`), Podman 5.8.11. Port wewnętrzny 8093, port hosta 18091; osobny test domyślnego 8000 z dynamicznym mapowaniem hosta.
+
+- `/healthz`, `/openapi.json` i `/docs` zwróciły 200. OpenAPI deklaruje `X-API-Key` i odpowiedzi 200/400/401/422/500/503.
+- Trzy predykcje na jednym połączeniu HTTP/1.1 oraz predykcja z body chunked zwróciły 200.
+- Drugi kontener na wspólnej sieci wywołał `http://api:8093/healthz` i `/predict` przez DNS sieci kontenerowej. Kontrola `/healthz` wewnątrz samego kontenera przez standardową bibliotekę Pythona również działała.
+- Brak lub zły klucz (także przy uszkodzonym JSON), klucz w query stringu: 401. Niepoprawny JSON, NaN, Infinity, liczba całkowita poza zakresem, zły Content-Type, brak body i tablica zamiast obiektu: 422. Niepoprawne UTF-8: 400. Nieznana ścieżka: 404; niewłaściwa metoda: 405.
+- Pięć poprawnych predykcji, pięć rekordów i pięć zdarzeń JSON; błędne żądania nie tworzyły zapisów. Klucz przekazywany w nagłówku nie pojawił się w logach.
+
+Sprawdzenie wykonano na rzeczywistym połączeniu HTTP z kontenerem, nie przez TestClient. Odbiór Docker Engine nadal należy do integracji.

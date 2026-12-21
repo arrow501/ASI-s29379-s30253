@@ -32,6 +32,12 @@ docker run -d --name asi-s4-disabled --memory 512m -p 127.0.0.1:8081:8000 --env-
 
 `MODEL_PACKAGE_PATH` wskazuje katalog w kontenerze. Przy zmianie modelu należy dostarczyć właściwy pakiet i potwierdzenie. W obrazie domyślnie działa jeden proces API, jako UID 10001. Baza SQL znajduje się na nazwanym wolumenie, a `disabled` nie tworzy bazy.
 
+`EXPOSE 8000` opisuje domyślny port obrazu. Przy innym `PORT` dopasuj port kontenera w `-p`; klient na hoście używa portu hosta, a klient na wspólnej sieci kontenerowej używa nazwy usługi (np. `api`) i portu wewnętrznego. Sprawdzenie z wnętrza kontenera działa bez instalowania curl:
+
+```text
+docker exec asi-s4-api python -c "import os, urllib.request; print(urllib.request.urlopen('http://127.0.0.1:' + os.environ['PORT'] + '/healthz').status)"
+```
+
 ## Odbiór
 
 Otwórz `http://localhost:8080/docs`, sprawdź `/healthz`, użyj **Authorize** z kluczem z lokalnego `.env`, a następnie wyślij `POST /predict` z przykładowym payloadem:
