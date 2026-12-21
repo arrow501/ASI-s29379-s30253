@@ -12,20 +12,18 @@ Zaimplementowano:
 - aplikację FastAPI z `GET /healthz` i `POST /predict`;
 - wspólną konfigurację przez pydantic-settings i `.env.example`;
 - uruchomienie serwera z portem odczytanym z konfiguracji;
-- interfejs repository, klasę rekordu predykcji i implementację `disabled`;
+- interfejs repository, klasę rekordu predykcji i implementacje `disabled` i `sql`;
 - przekazanie poprawnej predykcji do repository przed odpowiedzią HTTP;
 - mapowanie `PersistenceError` na HTTP 503;
+- logi JSON predykcji na stdout;
 - wczytanie lokalnego pakietu modelu podczas startu aplikacji;
 - odczyt konkretnej wersji z potwierdzenia artefaktu;
 - sprawdzenie zgodności SHA i fingerprintu danych między potwierdzeniem a pakietem.
 
 Kolejne kroki obejmują:
-
-- zapis SQL, autoryzację i logi JSON w S4-2;
 - kontener i końcowy smoke test.
 
-Obecnie oba endpointy są dostępne bez tokenu. Autoryzację `/predict` dodaje S4-2.
-Przygotowanie ustawienia `API_KEY` nie oznacza jeszcze sprawdzania tokenu.
+`/predict` wymaga `X-API-Key`, a `/healthz` pozostaje dostępne bez tokenu.
 
 ## Pliki
 
@@ -35,6 +33,7 @@ Przygotowanie ustawienia `API_KEY` nie oznacza jeszcze sprawdzania tokenu.
 | `app.py` | Tworzenie aplikacji, wczytanie modelu, `/healthz` i `/predict` |
 | `settings.py` | ApiSettings: wspólne ustawienia z env, `.env` i argumentów |
 | `repository.py` | PredictionRecord, interfejs persistence, disabled, fabryka repository i PersistenceError |
+| `sql_repository.py` | Model ORM i transakcyjny zapis SQLite |
 | `__main__.py` | Uruchomienie `python -m asi_project.api` z portem z ApiSettings |
 | `schemas.py` | Schematy Pydantic i walidacja danych |
 | `.env.example` | Wzór konfiguracji kopiowany do lokalnego `.env` w katalogu repozytorium |
@@ -115,26 +114,31 @@ Kolejność pierwszeństwa:
 | `MODEL_PACKAGE_PATH` | Wymagana, niepusta ścieżka lokalnego pakietu modelu |
 | `PERSISTENCE_MODE` | `disabled` albo `sql`; domyślnie `disabled` |
 | `DATABASE_URL` | Adres bazy wymagany dla konfiguracji `sql`; opcjonalny dla `disabled` |
-| `API_KEY` | Opcjonalny sekret przygotowany do przyszłej autoryzacji |
+| `API_KEY` | Wymagany niepusty sekret w obu trybach persistence |
 | `PORT` | Liczba całkowita od 1 do 65535; domyślnie 8000 |
 
-Puste `DATABASE_URL=` i `API_KEY=` oznaczają brak wartości.
+Pusty `DATABASE_URL=` oznacza brak wartości. Pusty `API_KEY` przerywa start.
 Wartości składające się wyłącznie z białych znaków są odrzucane.
-Adres bazy jest na tym etapie sprawdzany pod kątem obecności i niepustości;
+Adres bazy jest w ApiSettings sprawdzany pod kątem obecności i niepustości;
 obsługa konkretnego połączenia należy do implementacji SQL.
 
 `DATABASE_URL` i `API_KEY` są przechowywane jako `SecretStr`, maskowane w repr
-oraz serializacji JSON. Kod autoryzacji i persistence będzie odczytywać ich
-wartości jawnie przez `get_secret_value()`. Nie wypisujemy rzeczywistych sekretów.
+oraz serializacji JSON. Warstwa persistence odczytuje adres jawnie przez `get_secret_value()`. Nie wypisujemy rzeczywistych sekretów.
 
 Plik `.env` może zawierać także ustawienia innych części projektu; nierozpoznane
 wpisy są ignorowane przez ApiSettings. Poprawność nazw zmiennych trzeba zachować.
 Ścieżki względne dotyczą katalogu roboczego, nie lokalizacji pliku `.env`.
 Uruchamiaj usługę z katalogu repozytorium. Nie szukamy `.env` w katalogach nadrzędnych.
 
-Na obecnym etapie aplikacja obsługuje wyłącznie `disabled`. Nawet poprawna
-konfiguracja `sql` z `DATABASE_URL` przerywa start komunikatem o niezaimplementowanym
-trybie. Nie przełączamy się po cichu na `disabled` i nie otwieramy bazy.
+Domyślny tryb `disabled` nie otwiera bazy. W trybie `sql` ustaw w `.env`:
+
+```dotenv
+PERSISTENCE_MODE=sql
+DATABASE_URL=sqlite:///data/predictions.sqlite
+```
+
+Katalog nadrzędny musi istnieć. SQLite tworzy plik i tabelę podczas startu.
+Błędna konfiguracja bazy przerywa start aplikacji.
 
 `model_version` nadal pochodzi z potwierdzenia artefaktu obok pakietu;
 nie konfigurujemy niezależnej, ręcznie wpisanej wersji.
@@ -144,13 +148,16 @@ nie konfigurujemy niezależnej, ręcznie wpisanej wersji.
 Szablon znajduje się w `src/asi_project/api/.env.example`, a rzeczywisty `.env`
 powinien znajdować się w katalogu repozytorium.
 
-PowerShell, w katalogu repozytorium. Utwórz lokalny plik tylko jeśli jeszcze nie istnieje:
+W katalogu repozytorium uruchom:
 
-```powershell
-if (-not (Test-Path .env)) {
-    Copy-Item src/asi_project/api/.env.example .env
-}
+```bash
+python scripts/setup_api_env.py
 ```
+
+Skrypt tworzy `.env` z szablonu, jeśli go brakuje, i generuje losowy `API_KEY`,
+jeżeli pole jest puste lub nieobecne. Zachowuje pozostałe ustawienia i istniejący
+klucz. Zmienne środowiskowe mają pierwszeństwo. Aby zmienić lokalny klucz,
+wyczyść jego wartość w `.env`, uruchom skrypt ponownie i zrestartuj usługę.
 
 W `.env` ustaw rzeczywisty katalog wcześniej pobranego pakietu i wybrany port.
 Obok pakietu musi pozostać pasujące potwierdzenie `.wandb.json`.
@@ -326,10 +333,12 @@ Nie zaokrąglamy prawdopodobieństwa przed zastosowaniem progu.
 ### Przykład wywołania i błędy
 
 Zapisz pokazany wyżej obiekt JSON w lokalnym pliku `request.json`, a następnie
-wykonaj dla portu 8000:
+wykonaj dla portu 8000, po ustawieniu lokalnego `$env:API_KEY` na wartość z `.env`.
+Możesz też użyć `/docs` i przycisku **Authorize**:
 
 ```powershell
 Invoke-RestMethod -Uri http://127.0.0.1:8000/predict -Method Post `
+    -Headers @{ "X-API-Key" = $env:API_KEY } `
     -ContentType "application/json" -InFile request.json
 ```
 
@@ -341,10 +350,9 @@ Błąd backendu lub niepoprawny wynik modelu zwraca 500 ze stałym JSON-em:
 ```
 
 Nie zwracamy szczegółów technicznych backendu. Poprawny wynik jest przekazywany
-do repository; domyślne `disabled` nie wykonuje zapisu. Kontrola tokenu pozostaje
-kolejnym krokiem.
+do repository; domyślne `disabled` nie wykonuje zapisu.
 
-## Repository i tryb disabled
+## Repository i tryby persistence
 
 Endpoint przekazuje poprawną predykcję do repository przez:
 
@@ -365,8 +373,7 @@ Rekord powstaje po sprawdzeniu poprawności wyniku modelu.
 
 `PredictionRepository` definiuje metodę `save_prediction` bez wartości zwrotnej.
 `DisabledPredictionRepository` implementuje ją bez zapisu, połączenia z bazą,
-plików i przechowywania rekordów w pamięci. Identyfikator i czas UTC będą
-nadawane dopiero przez przyszłą implementację zapisującą dane.
+plików i przechowywania rekordów w pamięci. Implementacja SQL nadaje UUID i czas UTC przy zapisie.
 
 Fabryka `create_repository` wybiera implementację podczas startu aplikacji.
 Obiekt jest przechowywany w `application.state.repository` i współdzielony
@@ -378,8 +385,9 @@ W testach można wstrzyknąć własną implementację:
 application = create_app(settings=settings, repository=test_repository)
 ```
 
-Podstawienie repository nie włącza niezaimplementowanego `sql`.
-Ten tryb nadal przerywa start, również przy kompletnym `DATABASE_URL`.
+Podstawienie działa w obu trybach. Za zamknięcie wstrzykniętego repository
+odpowiada wywołujący. Domyślne repository SQL jest tworzone po sprawdzeniu
+pakietu modelu i zamykane przy końcu lifespan.
 
 ### Kolejność i błędy zapisu
 
@@ -405,30 +413,44 @@ API nie zwraca wtedy sukcesu, nie ponawia automatycznie operacji i nie przełąc
 się na `disabled`. Niezgłoszone jako `PersistenceError` błędy programistyczne
 pozostają błędami serwera 500, zamiast udawać poprawny zapis.
 
-## Dalsze kroki — SQL, autoryzacja i logi
+## Transakcje i dalsze kroki
 
-W S4-2 implementacja SQL rozszerzy istniejący interfejs. Powinna zarządzać
-transakcją, zatwierdzić zapis przed powrotem z metody i wykonać rollback przy
-błędzie. Błędy persistence powinna opakować w `PersistenceError`, zachowując
-przyczynę. Endpoint nie zawiera SQL ani nie zarządza transakcją.
+Repository SQL korzysta z osobnej sesji dla każdego zapisu. SQLite ma jednego
+writera, więc pula połączeń kolejkuje zapisy w obrębie jednej instancji API.
+Blokada przez zewnętrzny proces może nadal spowodować HTTP 503. HTTP 200 oznacza
+zatwierdzoną transakcję w trybie `sql`. Nieudana transakcja jest wycofywana,
+a błąd zapisu zgłaszany jako `PersistenceError`. Endpoint nie zarządza SQL.
+Testy sprawdzają rzeczywisty zapis i odzyskanie działania po awarii SQLite.
 
-Dla SQL HTTP 200 będzie oznaczać predykcję i zatwierdzony zapis. Obecne testy
-503 wykorzystują repository testowe, a nie rzeczywistą bazę.
-
-ApiSettings ma już pola `DATABASE_URL` i `API_KEY`. Ich obecność nie oznacza
-jeszcze obsługi połączenia z bazą ani sprawdzania nagłówka autoryzacji.
-
-Autoryzacja dodawana w S4-2 będzie korzystać z nagłówka:
+Autoryzacja korzysta z nagłówka:
 
 ```text
 X-API-Key: <wartość API_KEY>
 ```
 
-Brak lub zły token spowoduje 401 bez predykcji i zapisu. `/healthz` pozostanie
-otwarte. `disabled` wyłączy zapis, nie autoryzację kompletnej aplikacji.
+Brak lub zły token powoduje 401 przed odczytem body, bez predykcji i zapisu.
+`/healthz` pozostaje otwarte. Oba tryby wymagają klucza do predykcji.
+W Compose i Cloud Run przekazujemy ten sam `API_KEY` przez środowisko.
 
-Logi JSON będą zawierać informacje techniczne bez pełnego payloadu,
-tokenów i innych sekretów.
+## Logi predykcji
+
+Każda wykonana próba predykcji emituje jedną linię JSON na stdout.
+Przykład udanej predykcji:
+
+```json
+{"timestamp":"2026-12-19T15:00:00Z","severity":"INFO","event":"prediction","request_id":"a9b70a58-f8af-41ea-87ae-b0b37b7cf572","model_version":"team/project/model:v0","persistence":"sql","status":"success","http_status":200,"duration_ms":12.4,"prediction":"yes","probability_positive":0.18}
+```
+
+Sukces pojawia się po zakończeniu zapisu (commit w trybie `sql`). Błąd modelu
+(500) ma status `prediction_failed`, a błąd zapisu (503 lub nieoczekiwany 500)
+`persistence_failed`. Błędy mają severity `ERROR`. Żądania odrzucone przed
+predykcją (401, 422) i healthcheck nie tworzą zdarzenia predykcji.
+Czas obejmuje predykcję i zapis; identyfikator służy do rozróżnienia zdarzeń.
+Log nie zawiera payloadu, nagłówków, sekretów ani treści wyjątków.
+Uvicorn może dodatkowo emitować własne access logi.
+
+Uruchom API i wykonaj predykcję przez `/docs` po autoryzacji. Linia JSON
+pojawi się w terminalu, a później w logach kontenera lub Cloud Logging.
 
 ## Testy
 
@@ -466,6 +488,8 @@ odczytu konfiguracji oraz przekazanie portu do Uvicorn. Fixture w
 Testy repository obejmują brak plików i połączeń SQLite w disabled, wstrzyknięcie
 repository, przekazanie rekordu i jego oryginalnego payloadu, kolejność operacji,
 brak zapisu po błędach oraz obsługę PersistenceError bez ponowienia i fallbacku.
+Testy HTTP z bazą SQLite sprawdzają kompletność zapisu, awarię transakcji,
+kolejny poprawny zapis i zamknięcie repository.
 
 CI sprawdza również instalację i współpracę bibliotek HTTP oraz SQLite w testach pre-flight.
 Testy nie wymagają W&B online, treningu AutoGluona ani produkcyjnego artefaktu.

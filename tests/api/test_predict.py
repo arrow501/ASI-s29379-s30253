@@ -1,6 +1,8 @@
 """Predykcja HTTP: kontrakt, wspólne przetwarzanie, próg i brak ponownego treningu."""
 
 import json
+import sqlite3
+from contextlib import closing
 from copy import deepcopy
 from importlib.metadata import version
 from unittest.mock import Mock
@@ -13,6 +15,7 @@ from sklearn.pipeline import Pipeline
 
 import asi_project.api.app as api_module
 from asi_project.api.app import create_app
+from asi_project.api.settings import ApiSettings
 from asi_project.data import normalize_input
 from asi_project.metrics import compute_metrics
 from asi_project.model import build_baseline_pipeline
@@ -100,7 +103,7 @@ def api_model(tmp_path, monkeypatch, metadata):
 def test_predict_returns_original_label_probability_and_loaded_version(api_model, request_data):
     package_dir, model, _, loader = api_model
     with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
         assert response.status_code == 200
         assert response.json() == {
             "prediction": "yes",
@@ -135,7 +138,7 @@ def test_predict_applies_stored_threshold_without_rounding(
         [1 - probability, probability], (len(frame), 1)
     )
     with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
     assert response.status_code == 200
     assert response.json()["prediction"] == label
     assert response.json()["probability_positive"] == probability
@@ -147,7 +150,7 @@ def test_positive_probability_follows_class_labels_not_column_position(api_model
     model.classes_ = np.array([1, 0])
     model.predict_proba.side_effect = lambda frame: np.tile([0.18, 0.82], (len(frame), 1))
     with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
     assert response.status_code == 200
     assert response.json()["probability_positive"] == 0.18
     assert response.json()["prediction"] == "yes"
@@ -157,7 +160,12 @@ def test_predict_reuses_model_between_requests(api_model, request_data):
     package_dir, model, _, loader = api_model
     with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
         for _ in range(3):
-            assert client.post("/predict", json=request_data).status_code == 200
+            assert (
+                client.post(
+                    "/predict", headers={"X-API-Key": "test-api-key"}, json=request_data
+                ).status_code
+                == 200
+            )
             assert client.get("/healthz").status_code == 200
     loader.assert_called_once()
     assert model.predict_proba.call_count == 3
@@ -171,7 +179,7 @@ def test_predict_uses_shared_normalization_and_feature_order(api_model, request_
     shared_predict = Mock(wraps=predict_model_package)
     monkeypatch.setattr(api_module, "predict_model_package", shared_predict)
     with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
     assert response.status_code == 200
     shared_predict.assert_called_once()
     raw_frame = shared_predict.call_args.args[2]
@@ -191,7 +199,7 @@ def test_all_missing_values_preserve_one_prediction(api_model, request_data):
     package_dir, model, _, _ = api_model
     payload = dict.fromkeys(request_data)
     with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
-        response = client.post("/predict", json=payload)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=payload)
     assert response.status_code == 200
     frame = model.predict_proba.call_args.args[0]
     assert len(frame) == 1 and frame.isna().all().all()
@@ -218,7 +226,7 @@ def test_invalid_request_returns_422_without_prediction(api_model, request_data,
     package_dir, model, _, _ = api_model
     request_data.update(change)
     with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
     assert response.status_code == 422
     model.predict_proba.assert_not_called()
 
@@ -239,7 +247,9 @@ def test_wrong_payload_shape_returns_422_without_prediction(api_model, request_d
         payload = None
     with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
         response = client.post(
-            "/predict", content=json.dumps(payload), headers={"Content-Type": "application/json"}
+            "/predict",
+            content=json.dumps(payload),
+            headers={"Content-Type": "application/json", "X-API-Key": "test-api-key"},
         )
     assert response.status_code == 422
     model.predict_proba.assert_not_called()
@@ -264,7 +274,7 @@ def test_invalid_numeric_json_returns_422_without_prediction(api_model, request_
         response = client.post(
             "/predict",
             content=json.dumps(request_data),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "X-API-Key": "test-api-key"},
         )
     assert response.status_code == 422
     assert any(item["loc"] == ["body", field] for item in response.json()["detail"])
@@ -275,7 +285,9 @@ def test_malformed_json_returns_422_without_prediction(api_model):
     package_dir, model, _, _ = api_model
     with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
         response = client.post(
-            "/predict", content="{invalid", headers={"Content-Type": "application/json"}
+            "/predict",
+            content="{invalid",
+            headers={"Content-Type": "application/json", "X-API-Key": "test-api-key"},
         )
     assert response.status_code == 422
     model.predict_proba.assert_not_called()
@@ -285,7 +297,7 @@ def test_backend_failure_returns_generic_500(api_model, request_data):
     package_dir, model, _, _ = api_model
     model.predict_proba.side_effect = RuntimeError("Private backend details and paths.")
     with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
         assert client.get("/healthz").status_code == 200
     assert response.status_code == 500
     assert response.json() == {"detail": "Prediction failed."}
@@ -307,7 +319,7 @@ def test_invalid_model_probabilities_return_500(api_model, request_data, probabi
     model.predict_proba.side_effect = None
     model.predict_proba.return_value = np.array(probabilities)
     with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
     assert response.status_code == 500
     assert response.json() == {"detail": "Prediction failed."}
 
@@ -332,12 +344,13 @@ def test_broken_shared_result_is_not_silently_truncated(
         frame.loc[0, "prediction"] = "invalid"
     monkeypatch.setattr(api_module, "predict_model_package", Mock(return_value=frame))
     with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
-        response = client.post("/predict", json=request_data)
+        response = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=request_data)
     assert response.status_code == 500
 
 
+@pytest.mark.parametrize("mode", ["disabled", "sql"])
 def test_real_package_prediction_matches_common_loader_without_refit(
-    tmp_path, project_config, request_data, metadata, monkeypatch
+    tmp_path, project_config, request_data, metadata, monkeypatch, mode
 ):
     # Trening odbywa się tylko przy przygotowaniu testowego pakietu.
     raw = pd.DataFrame(
@@ -359,9 +372,15 @@ def test_real_package_prediction_matches_common_loader_without_refit(
     expected = predict_model_package(model, metadata, pd.DataFrame([payload])).iloc[0]
     fit = Mock(side_effect=AssertionError("Requests must not train."))
     monkeypatch.setattr(Pipeline, "fit", fit)
-    with TestClient(create_app(package_dir, persistence_mode="disabled")) as client:
-        first = client.post("/predict", json=payload)
-        second = client.post("/predict", json=payload)
+    database = tmp_path / "real-predictions.sqlite"
+    settings = ApiSettings(
+        MODEL_PACKAGE_PATH=package_dir,
+        PERSISTENCE_MODE=mode,
+        DATABASE_URL=f"sqlite:///{database.as_posix()}",
+    )
+    with TestClient(create_app(settings=settings)) as client:
+        first = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=payload)
+        second = client.post("/predict", headers={"X-API-Key": "test-api-key"}, json=payload)
     assert first.status_code == 200 and second.status_code == 200
     assert first.json() == second.json()
     assert first.json()["prediction"] == expected["prediction"]
@@ -370,3 +389,19 @@ def test_real_package_prediction_matches_common_loader_without_refit(
     )
     assert first.json()["model_version"] == ARTIFACT_REF
     fit.assert_not_called()
+
+    if mode == "sql":
+        with closing(sqlite3.connect(database)) as connection:
+            records = connection.execute(
+                "SELECT input_payload, prediction, probability_positive, model_version FROM predictions"
+            ).fetchall()
+        assert len(records) == 2
+        for record in records:
+            assert json.loads(record[0]) == payload
+            assert record[1:] == (
+                first.json()["prediction"],
+                first.json()["probability_positive"],
+                ARTIFACT_REF,
+            )
+    else:
+        assert not database.exists()

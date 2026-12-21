@@ -10,3 +10,4 @@ def isolate_api_configuration(monkeypatch, tmp_path):
         monkeypatch.delenv(name, raising=False)
         monkeypatch.delenv(name.lower(), raising=False)
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("API_KEY", "test-api-key")

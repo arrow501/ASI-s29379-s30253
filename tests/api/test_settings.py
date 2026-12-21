@@ -35,16 +35,17 @@ def startup_package(tmp_path, monkeypatch):
     return package_dir, loader
 
 
-def test_defaults_do_not_require_database_or_api_key(tmp_path):
+def test_defaults_do_not_require_database(tmp_path):
     settings = ApiSettings(MODEL_PACKAGE_PATH=tmp_path / "package")
     assert settings.persistence_mode == "disabled"
     assert settings.port == 8000
-    assert settings.api_key is None
+    assert settings.api_key.get_secret_value() == "test-api-key"
     assert settings.database_url is None
     assert settings.model_package_path == (tmp_path / "package").resolve()
 
 
-def test_dotenv_supplies_settings_and_accepts_other_project_variables(tmp_path):
+def test_dotenv_supplies_settings_and_accepts_other_project_variables(tmp_path, monkeypatch):
+    monkeypatch.delenv("API_KEY")
     Path(".env").write_text(
         'MODEL_PACKAGE_PATH="modele żółw"\nPORT=9011\nPERSISTENCE_MODE=disabled\n'
         "API_KEY=private-test-key\nDATABASE_URL=\nWANDB_MODE=disabled\n",
@@ -146,27 +147,24 @@ def test_sql_requires_database_url(value):
         ApiSettings(MODEL_PACKAGE_PATH="package", PERSISTENCE_MODE="sql", DATABASE_URL=value)
 
 
-def test_sql_configuration_can_be_valid_before_sql_implementation_exists():
+def test_sql_configuration_preserves_database_url():
     settings = ApiSettings(
         MODEL_PACKAGE_PATH="package", PERSISTENCE_MODE="sql", DATABASE_URL="sqlite:///db.sqlite"
     )
     assert settings.database_url.get_secret_value() == "sqlite:///db.sqlite"
 
 
-def test_valid_sql_configuration_is_still_rejected_by_current_application(startup_package):
+def test_valid_sql_configuration_starts_application(startup_package):
     package_dir, loader = startup_package
     settings = ApiSettings(
-        MODEL_PACKAGE_PATH=package_dir,
-        PERSISTENCE_MODE="sql",
-        DATABASE_URL="sqlite:///db.sqlite",
+        MODEL_PACKAGE_PATH=package_dir, PERSISTENCE_MODE="sql", DATABASE_URL="sqlite:///db.sqlite"
     )
-    with pytest.raises(ValueError, match="Only disabled"):
-        with TestClient(create_app(settings=settings)):
-            pytest.fail("SQL must not silently fall back to disabled.")
-    loader.assert_not_called()
+    with TestClient(create_app(settings=settings)) as client:
+        assert client.get("/healthz").json()["persistence"] == "sql"
+    loader.assert_called_once()
 
 
-@pytest.mark.parametrize("field", ["API_KEY", "DATABASE_URL"])
+@pytest.mark.parametrize("field", ["DATABASE_URL"])
 def test_empty_optional_values_become_none(field):
     settings = ApiSettings(MODEL_PACKAGE_PATH="package", **{field: ""})
     assert getattr(settings, field.lower()) is None
@@ -290,3 +288,20 @@ def test_invalid_launcher_configuration_prevents_server_start(monkeypatch, api_c
     with pytest.raises(ValidationError, match="PORT"):
         api_cli.main()
     server.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["sql", "disabled"])
+@pytest.mark.parametrize("key", [None, "", "  "])
+def test_key_required_before_startup(startup_package, monkeypatch, mode, key):
+    package, loader = startup_package
+    monkeypatch.delenv("API_KEY")
+    if key is not None:
+        monkeypatch.setenv("API_KEY", key)
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///db.sqlite")
+    with (
+        pytest.raises(ValidationError, match="API_KEY"),
+        TestClient(create_app(package, persistence_mode=mode)),
+    ):
+        pytest.fail("Missing key must prevent startup")
+    loader.assert_not_called()
+    assert not Path("db.sqlite").exists()

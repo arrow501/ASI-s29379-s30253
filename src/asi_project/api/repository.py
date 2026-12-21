@@ -29,6 +29,10 @@ class PredictionRepository(ABC):
         """Zapisuje rekord lub zgłasza PersistenceError; w sql zatwierdza transakcję."""
         raise NotImplementedError
 
+    def close(self) -> None:
+        """Zwalnia zasoby repository, jeśli takie istnieją."""
+        return None
+
 
 class DisabledPredictionRepository(PredictionRepository):
     """Obsługuje jawny brak zapisu bez plików, połączeń ani danych w pamięci."""
@@ -44,8 +48,12 @@ def create_repository(
     override: PredictionRepository | None = None,
 ) -> PredictionRepository:
     """Wybiera obsługiwany tryb, pozwalając podstawić repository w testach."""
-    if settings.persistence_mode != "disabled":
-        raise ValueError("Only disabled persistence is implemented at this stage.")
     if override is not None:
         return override
-    return DisabledPredictionRepository()
+    if settings.persistence_mode == "disabled":
+        return DisabledPredictionRepository()
+    from asi_project.api.sql_repository import SqlPredictionRepository
+
+    if settings.database_url is None:
+        raise ValueError("DATABASE_URL is required when PERSISTENCE_MODE=sql.")
+    return SqlPredictionRepository(settings.database_url.get_secret_value())

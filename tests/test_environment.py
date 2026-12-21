@@ -47,7 +47,14 @@ def test_preflight_requirements_are_pinned(repo_root):
     s4 = _requirements(repo_root / "requirements" / "preflight-s4.txt")
     assert set(s2) == {"kedro", "kedro-datasets"}
     assert set(s3) == {"wandb", "autogluon.tabular"}
-    assert set(s4) == {"fastapi", "uvicorn", "sqlalchemy", "pydantic-settings", "httpx"}
+    assert set(s4) == {
+        "fastapi",
+        "uvicorn",
+        "sqlalchemy",
+        "pydantic-settings",
+        "httpx",
+        "python-dotenv",
+    }
     assert "latest" not in (repo_root / "requirements" / "preflight-s3.txt").read_text()
 
 

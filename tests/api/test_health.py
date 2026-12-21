@@ -65,11 +65,11 @@ def test_health_uses_version_from_startup_even_if_receipt_changes(model_package)
     loader.assert_called_once()
 
 
-def test_startup_reads_env_without_requiring_api_key(model_package, monkeypatch):
+def test_startup_reads_env_and_healthcheck_needs_no_header(model_package, monkeypatch):
     package_dir, _, _, _, loader = model_package
     monkeypatch.setenv("MODEL_PACKAGE_PATH", str(package_dir))
     monkeypatch.setenv("PERSISTENCE_MODE", "disabled")
-    monkeypatch.delenv("API_KEY", raising=False)
+    monkeypatch.setenv("API_KEY", "env-key")
     with TestClient(create_app()) as client:
         assert client.get("/healthz").status_code == 200
     loader.assert_called_once_with(package_dir.resolve())
