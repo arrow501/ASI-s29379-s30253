@@ -23,8 +23,7 @@ Zaimplementowano:
 Identyfikator `request_id` w logu odpowiada `predictions.id` w trybie SQL.
 Istniejące bazy wymagają jawnej migracji przy zmianie schematu (`create_all` nie aktualizuje tabel).
 
-Kolejne kroki obejmują:
-- kontener i końcowy smoke test.
+Uruchomienie kontenera opisano w [docker/README.md](../../../docker/README.md). Końcowy wspólny smoke test należy do S4-4.
 
 `/predict` wymaga `X-API-Key`, a `/healthz` pozostaje dostępne bez tokenu.
 
